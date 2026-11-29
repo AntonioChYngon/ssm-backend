@@ -9,6 +9,7 @@
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main.js",
     "seed": "ts-node src/database/seed.ts",
+    "cuentas:pruebas": "ts-node src/database/cuentas-pruebas.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "jest",
     "test:e2e": "jest --config test/jest-e2e.json --runInBand"
