@@ -204,6 +204,32 @@ Plan completo y lista de decisiones en el proyecto del equipo (`bloque-informe-p
 - **Coordinación:** consulta los ciclos de su licenciatura en solo lectura; en un ciclo cerrado no puede capturar (HU-18).
 - **Datos de prueba:** `db/datos_historicos.sql` (Derecho 2019-2024), cargado por el seed después de los datos de desarrollo.
 
+## D17 · Corrección y baja lógica de ciclos · 29/11/2026
+- **Corregir siempre se puede**, aunque la coordinación ya haya capturado plan, informes o evidencias (antes se bloqueaba
+  en cuanto existía un plan). La licenciatura no cambia. Cambiar la vigencia no mueve las fechas ya capturadas: la
+  pantalla lo advierte.
+- **Contraseña otra vez:** `PATCH /ciclos/:id`, `POST /ciclos/:id/baja` y `POST /ciclos/:id/reactivar` piden `contrasena`.
+  Si no coincide responde 400 (no 401, para no cerrar la sesión). La baja pide además un motivo (10+ caracteres).
+- **Baja lógica:** estado `BAJA` (nuevo valor del CHECK). Nada se borra. Un ciclo dado de baja no aparece en listas de
+  planes e informes, dashboards, reportes HU-14/15, transversales ni histórico; la coordinación no puede capturar en él y
+  su licenciatura queda libre para registrar el ciclo correcto. La Administración lo sigue viendo en Ciclos (filtro
+  "Dados de baja") y puede reactivarlo si la licenciatura no tiene otro ciclo vigente.
+- **Bitácora:** "Dio de baja un ciclo" (con el motivo) y "Reactivó un ciclo". Migración: `2026-11-29_baja_ciclos.sql`.
+
+## D18 · Carpetas de evidencias en Google Drive · 29/11/2026
+- **Proveedor `drive`** (`src/modules/planes/drive.ts`) con la misma interfaz que el local; se elige con
+  `CARPETAS_PROVEEDOR=drive`. Usa la API REST de Drive v3 con `fetch`, sin dependencias nuevas.
+- **OAuth de la propia cuenta, no cuenta de servicio:** Google ya no da espacio en Drive personal a las cuentas de
+  servicio, así que no podrían guardar archivos en la cuenta del equipo. `npm run drive:autorizar` obtiene un refresh
+  token de la cuenta dueña del Drive. Alcance `drive.file`: el SSM solo ve lo que él mismo crea.
+- **Misma ruta lógica:** todo vive en `<DRIVE_CARPETA_RAIZ>/Evidencias/[Licenciatura]/[Ciclo]/...` y en la base se
+  guarda la misma ruta que con el proveedor local; cambiar de proveedor no toca datos. `npm run drive:sincronizar` crea la
+  carpeta de cada ciclo con su enlace y sube las evidencias que estaban en disco. Nunca borra ni sobrescribe.
+- **Descarga con sesión:** las evidencias se siguen abriendo desde `/evidencias/:id` (el backend las trae de Drive y
+  revisa la licenciatura). El enlace de Drive solo lo abre la cuenta dueña; compartir carpetas con evaluadores externos
+  (HU-09) se hace desde Drive.
+- **App en "Producción":** con la app OAuth en "Prueba", Google vence el refresh token a los 7 días.
+
 ## Bases de datos existentes
 Cada cambio de esquema tiene su script en `db/migraciones/`. En desarrollo es más fácil recrear la base:
 `podman compose down`, `podman volume rm ssm-backend_ssm-db`, `podman compose up -d db correo` y `npm run seed`.

@@ -10,7 +10,7 @@ import { Controller, ForbiddenException, Get, Injectable, Module, NotFoundExcept
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { InjectRepository, TypeOrmModule } from '@nestjs/typeorm';
 import { IsDateString, IsOptional, Matches } from 'class-validator';
-import { In, Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 import { Roles, UsuarioActual, UsuarioToken } from '../../common/auth';
 import { Rol } from '../../common/enums';
 import { leerLicenciaturaIds, PATRON_LICENCIATURAS } from '../../common/licenciaturas';
@@ -52,7 +52,8 @@ export class HistoricoService {
     const hoy = hoyEnMexico();
     const propias = usuario.rol === Rol.ADMINISTRADOR ? leerLicenciaturaIds(filtros.licenciaturaIds) : [usuario.licenciaturaId ?? '0'];
     const ciclos = await this.ciclos.find({
-      where: propias ? { licenciaturaId: In(propias) } : {},
+      // D17: los ciclos dados de baja no se consultan.
+      where: propias ? { licenciaturaId: In(propias), estado: Not('BAJA') } : { estado: Not('BAJA') },
       relations: { licenciatura: true, organismo: true },
     });
     return ciclos
@@ -65,7 +66,7 @@ export class HistoricoService {
   async detalle(usuario: UsuarioToken, id: string): Promise<DetalleHistorico> {
     validarId(id, 'el ciclo');
     const ciclo = await this.ciclos.findOne({ where: { id }, relations: { licenciatura: true, organismo: true } });
-    if (!ciclo) throw new NotFoundException('Ciclo de acreditación no encontrado.');
+    if (!ciclo || ciclo.estado === 'BAJA') throw new NotFoundException('Ciclo de acreditación no encontrado.');
     if (usuario.rol !== Rol.ADMINISTRADOR && usuario.licenciaturaId !== ciclo.licenciaturaId) {
       throw new ForbiddenException('Solo puedes consultar los ciclos de tu licenciatura.');
     }

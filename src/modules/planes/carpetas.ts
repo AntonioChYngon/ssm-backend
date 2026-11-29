@@ -1,7 +1,6 @@
 // HU-18 · Carpetas de evidencias de cada ciclo: /Evidencias/[Licenciatura]/[20XX-20XX]/
-// El resto del sistema solo conoce ProveedorCarpetas. Hoy existe el proveedor "local" (carpetas en disco,
-// dentro de CARPETAS_DIR). Cuando la FES entregue la cuenta de servicio de Google, se agrega un
-// proveedor "drive" con la misma interfaz y se elige con CARPETAS_PROVEEDOR=drive, sin tocar los ciclos.
+// El resto del sistema solo conoce ProveedorCarpetas. Proveedores: "local" (carpetas en disco, dentro de CARPETAS_DIR)
+// y "drive" (Google Drive de una cuenta, ver drive.ts y D18). Se elige con CARPETAS_PROVEEDOR, sin tocar los ciclos.
 // Ningún proveedor borra carpetas ni archivos: los de ciclos anteriores se conservan para el histórico (HU-16).
 // Bloque Informe (HU-07/HU-08): guardar() deja cada evidencia PDF en su carpeta y abrir() la entrega para descargarla.
 import { Logger, Provider } from '@nestjs/common';
@@ -82,9 +81,9 @@ export const proveedorCarpetas: Provider = {
   inject: [ConfigService],
   useFactory: (config: ConfigService): ProveedorCarpetas => {
     const tipo = config.get<string>('CARPETAS_PROVEEDOR', 'local');
-    if (tipo !== 'local') {
-      throw new Error(`CARPETAS_PROVEEDOR=${tipo} todavía no está disponible. Usa "local" hasta integrar Google Drive.`);
-    }
-    return new CarpetasLocales(config.get<string>('CARPETAS_DIR', 'storage'));
+    if (tipo === 'local') return new CarpetasLocales(config.get<string>('CARPETAS_DIR', 'storage'));
+    // require: drive.ts importa este archivo; así no hay ciclo de imports al cargar el módulo.
+    if (tipo === 'drive') return (require('./drive') as typeof import('./drive')).crearCarpetasDrive((clave) => config.get<string>(clave));
+    throw new Error(`CARPETAS_PROVEEDOR=${tipo} no existe. Usa "local" o "drive".`);
   },
 };

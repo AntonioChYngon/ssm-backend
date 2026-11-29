@@ -84,8 +84,9 @@ export class CicloAcreditacion {
   @Column({ name: 'vigencia_fin', type: 'date' })
   vigenciaFin: string;
 
+  /** BAJA (D17): ciclo dado de baja por la Administradora; se conserva pero no cuenta en ninguna consulta. */
   @Column({ type: 'varchar', length: 20 })
-  estado: 'VIGENTE' | 'CERRADO' | 'HISTORICO';
+  estado: 'VIGENTE' | 'CERRADO' | 'HISTORICO' | 'BAJA';
 
   @Column({ name: 'referencia_constancia', type: 'varchar', length: 255, nullable: true })
   referenciaConstancia: string | null;

@@ -12,7 +12,7 @@ export type CicloHistorico = {
   fechaEmision: string;
   vigenciaInicio: string;
   vigenciaFin: string;
-  /** VIGENTE, HISTORICO o CERRADO, como está en la base. */
+  /** VIGENTE, HISTORICO o CERRADO, como está en la base (los dados de baja, D17, no se listan). */
   estado: string;
   /** Vigente y dentro de su vigencia hoy; si es false, es histórico y nadie de la coordinación lo puede modificar. */
   activo: boolean;

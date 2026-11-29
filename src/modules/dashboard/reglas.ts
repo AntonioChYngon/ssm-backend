@@ -22,7 +22,7 @@ export const alertasDe = (licenciatura: string, recomendaciones: readonly Recome
 
 const PRIORIDAD: Record<Recordatorio['tipo'], number> = { VENCIDA: 0, REZAGO: 1, FECHA_LIMITE: 2 };
 const fechaDe = (a: Alerta) => a.fechaHito ?? a.fechaLimite ?? '9999-12-31';
-export const ordenarAlertas = (alertas: readonly Alerta[]) =>
+export const ordenarAlertas = <T extends Alerta>(alertas: readonly T[]): T[] =>
   [...alertas].sort((a, b) => PRIORIDAD[a.tipo] - PRIORIDAD[b.tipo] || fechaDe(a).localeCompare(fechaDe(b)));
 
 export type EstadoMeta = 'CUMPLIDA' | 'PENDIENTE' | 'VENCIDA';

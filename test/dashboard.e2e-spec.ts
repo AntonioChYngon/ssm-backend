@@ -33,6 +33,8 @@ describe('Dashboards con datos reales', () => {
     expect(fila.real).toBe(45);
     expect(fila.esperado).toBeGreaterThanOrEqual(50);
     expect(body.vencimientos.some((v: { licenciatura: string; tipo: string }) => v.licenciatura === 'Derecho' && v.tipo === 'REZAGO')).toBe(true);
+    // Cada alerta trae el plan validado al que pertenece, para abrirlo desde el dashboard.
+    expect(body.vencimientos.every((v: { planId: string | null }) => typeof v.planId === 'string')).toBe(true);
   });
 
   it('filtra por licenciatura (HU-13)', async () => {

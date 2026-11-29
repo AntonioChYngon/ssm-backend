@@ -30,7 +30,21 @@ npm test                 # validación de dominio y contraseña
 
 ## Ciclos de acreditación (HU-18)
 
-Cada licenciatura tiene su ciclo con su organismo y una vigencia de hasta 5 años; solo uno activo a la vez. Al crearlo se genera la carpeta `/Evidencias/[Licenciatura]/[20XX-20XX]/` (proveedor `local`, en `CARPETAS_DIR`; Google Drive llegará con `CARPETAS_PROVEEDOR=drive`). Al pasar la fecha de fin, la captura del plan queda bloqueada. Detalle y razones en [`docs/decisiones.md`](docs/decisiones.md) (D7). En una base existente aplica `db/migraciones/2026-11-26_ciclos_hu18.sql`.
+Cada licenciatura tiene su ciclo con su organismo y una vigencia de hasta 5 años; solo uno activo a la vez. Al crearlo se genera la carpeta `/Evidencias/[Licenciatura]/[20XX-20XX]/` (proveedor `local` en `CARPETAS_DIR`, o `drive`, ver abajo). Al pasar la fecha de fin, la captura del plan queda bloqueada. Detalle y razones en [`docs/decisiones.md`](docs/decisiones.md) (D7). En una base existente aplica `db/migraciones/2026-11-26_ciclos_hu18.sql`.
+
+La Administración puede corregir un ciclo aunque ya tenga plan, o darlo de baja (baja lógica, se puede reactivar); las dos acciones piden de nuevo su contraseña (D17). En una base existente aplica `db/migraciones/2026-11-29_baja_ciclos.sql`.
+
+## Carpetas en Google Drive (D18)
+
+Con `CARPETAS_PROVEEDOR=drive` las carpetas de los ciclos y las evidencias se guardan en el Google Drive de una cuenta, dentro de `DRIVE_CARPETA_RAIZ`. Una sola vez por cuenta:
+
+1. En [Google Cloud Console](https://console.cloud.google.com/), con la cuenta dueña del Drive: crea un proyecto y habilita **Google Drive API**.
+2. **Pantalla de consentimiento de OAuth**: tipo *Externo*, nombre "SSM", tu correo de soporte; en *Público* (o *Estado de publicación*) elige **Publicar app** / *En producción* (en "Prueba" el permiso vence a los 7 días).
+3. **Credenciales → Crear credenciales → ID de cliente de OAuth → App de escritorio**. Copia el ID y el secreto a `DRIVE_CLIENT_ID` y `DRIVE_CLIENT_SECRET` del `.env`.
+4. `npm run drive:autorizar`, abre el enlace, entra con la cuenta y acepta (si dice "app no verificada": *Configuración avanzada → Ir a SSM*). Copia el `DRIVE_REFRESH_TOKEN` que imprime al `.env`.
+5. Pon `CARPETAS_PROVEEDOR=drive`, reinicia el backend y corre `npm run drive:sincronizar` para crear las carpetas de los ciclos existentes y subir las evidencias que estaban en disco.
+
+El SSM solo puede ver lo que él mismo crea en ese Drive (alcance `drive.file`). Los tokens y secretos van únicamente en el `.env`.
 
 ## Contraseñas temporales
 
@@ -103,5 +117,4 @@ Recordatorios (HU-10) en `src/modules/recordatorios/`, reportes (HU-14, HU-15) e
 ## Pendientes
 
 - Correos reales: hoy salen a Mailpit; se necesita el SMTP institucional.
-- Proveedor de carpetas en Google Drive (cuenta de servicio de la FES); hoy las evidencias se guardan en `CARPETAS_DIR`.
 - Decisiones abiertas del equipo: aceptar o no `@unam.mx`, cómo se marca una observación como atendida y preferencia de canal de notificación.

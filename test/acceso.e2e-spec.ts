@@ -388,8 +388,65 @@ describe('Acceso (HU-01) y endpoints base de HU-02, HU-04 y HU-15', () => {
       const otro = await api().post('/api/ciclos').set('Authorization', `Bearer ${admin}`).send({ ...datos, fechaEmision: '2026-02-01' }).expect(409);
       expect(otro.body.message).toContain('Podrás iniciar uno nuevo cuando termine');
 
-      const corregido = await api().patch(`/api/ciclos/${creado.body.id}`).set('Authorization', `Bearer ${admin}`).send({ ...datos, nombre: 'Reacreditación 2026' }).expect(200);
+      // D17: corregir pide de nuevo la contraseña.
+      await api().patch(`/api/ciclos/${creado.body.id}`).set('Authorization', `Bearer ${admin}`).send({ ...datos, nombre: 'Reacreditación 2026' }).expect(400);
+      const incorrecta = await api().patch(`/api/ciclos/${creado.body.id}`).set('Authorization', `Bearer ${admin}`)
+        .send({ ...datos, nombre: 'Reacreditación 2026', contrasena: 'Incorrecta123' }).expect(400);
+      expect(incorrecta.body.message).toContain('La contraseña no es correcta');
+      const corregido = await api().patch(`/api/ciclos/${creado.body.id}`).set('Authorization', `Bearer ${admin}`)
+        .send({ ...datos, nombre: 'Reacreditación 2026', contrasena: process.env.SEED_ADMIN_PASSWORD }).expect(200);
       expect(corregido.body.carpeta.ruta).toBe('/Evidencias/Filosofía/Reacreditación 2026');
+    });
+
+    it('D17 · corrige un ciclo que ya tiene plan si se confirma la contraseña', async () => {
+      const { body: ciclos } = await api().get('/api/ciclos').set('Authorization', `Bearer ${admin}`).expect(200);
+      const actuaria = ciclos.find((c: { licenciatura: { nombre: string } }) => c.licenciatura.nombre === 'Actuaría');
+      expect(actuaria.plan).not.toBeNull();
+      const datos = {
+        licenciaturaId: actuaria.licenciatura.id,
+        organismoId: actuaria.organismo.id,
+        nombre: actuaria.nombre,
+        fechaEmision: actuaria.fechaEmision,
+        vigenciaInicio: actuaria.vigenciaInicio,
+        vigenciaFin: actuaria.vigenciaFin,
+        referenciaConstancia: 'Oficio corregido',
+        contrasena: process.env.SEED_ADMIN_PASSWORD,
+      };
+      try {
+        const r = await api().patch(`/api/ciclos/${actuaria.id}`).set('Authorization', `Bearer ${admin}`).send(datos).expect(200);
+        expect(r.body).toMatchObject({ referenciaConstancia: 'Oficio corregido', activo: true });
+      } finally {
+        await dataSource.query('UPDATE ciclo_acreditacion SET referencia_constancia = ? WHERE ciclo_id = ?', [actuaria.referenciaConstancia, actuaria.id]);
+      }
+    });
+
+    it('D17 · da de baja un ciclo (baja lógica), libera la licenciatura y se puede reactivar', async () => {
+      const licenciaturaId = await idDe('licenciatura', 'clave', 'FIL');
+      const organismoId = await idDe('organismo_acreditador', 'siglas', 'CIEES');
+      const { body: ciclos } = await api().get(`/api/ciclos?licenciaturaIds=${licenciaturaId}`).set('Authorization', `Bearer ${admin}`).expect(200);
+      const vigente = ciclos.find((c: { estado: string }) => c.estado === 'VIGENTE');
+      const baja = (id: string, contrasena: string | undefined) =>
+        api().post(`/api/ciclos/${id}/baja`).set('Authorization', `Bearer ${admin}`).send({ contrasena, motivo: 'Se registró con la vigencia equivocada' });
+
+      await api().post(`/api/ciclos/${vigente.id}/baja`).set('Authorization', `Bearer ${captura}`).send({ contrasena: 'x', motivo: 'Motivo suficiente' }).expect(403);
+      await baja(vigente.id, 'Incorrecta123').expect(400);
+      await api().post(`/api/ciclos/${vigente.id}/baja`).set('Authorization', `Bearer ${admin}`).send({ contrasena: process.env.SEED_ADMIN_PASSWORD, motivo: 'corto' }).expect(400);
+      const r = await baja(vigente.id, process.env.SEED_ADMIN_PASSWORD).expect(201);
+      expect(r.body).toMatchObject({ estado: 'BAJA', activo: false });
+
+      // Ya no aparece en el histórico ni bloquea un ciclo nuevo.
+      const { body: historico } = await api().get(`/api/historico/ciclos?licenciaturaIds=${licenciaturaId}`).set('Authorization', `Bearer ${admin}`).expect(200);
+      expect(historico.map((c: { id: string }) => c.id)).not.toContain(vigente.id);
+      await api().get(`/api/historico/ciclos/${vigente.id}`).set('Authorization', `Bearer ${admin}`).expect(404);
+      const nuevo = await api().post('/api/ciclos').set('Authorization', `Bearer ${admin}`)
+        .send({ licenciaturaId, organismoId, fechaEmision: '2026-03-01', vigenciaInicio: '2026-03-01', vigenciaFin: '2031-03-01' }).expect(201);
+      ciclosCreados.push(String(nuevo.body.id));
+
+      // Reactivar choca con el nuevo vigente; tras darlo de baja, sí se reactiva.
+      const reactivar = () => api().post(`/api/ciclos/${vigente.id}/reactivar`).set('Authorization', `Bearer ${admin}`).send({ contrasena: process.env.SEED_ADMIN_PASSWORD });
+      expect((await reactivar().expect(409)).body.message).toContain('ya tiene otro ciclo vigente');
+      await baja(nuevo.body.id, process.env.SEED_ADMIN_PASSWORD).expect(201);
+      expect((await reactivar().expect(201)).body).toMatchObject({ estado: 'VIGENTE', activo: true });
     });
 
     it('un ciclo con la vigencia ya vencida se registra como histórico', async () => {

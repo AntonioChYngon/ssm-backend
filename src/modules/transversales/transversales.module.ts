@@ -125,7 +125,8 @@ export class TransversalesService {
   async consultar(filtros: FiltrosTransversalesDto, hoy = hoyEnMexico()): Promise<RecomendacionConsulta[]> {
     const licenciaturaIds = leerLicenciaturaIds(filtros.licenciaturaIds);
     const alcance = filtros.cicloId ? 'todos' : (filtros.ciclos ?? 'vigentes');
-    const condiciones = ['vp.numero_version = (SELECT MAX(x.numero_version) FROM version_plan x WHERE x.ciclo_id = vp.ciclo_id)'];
+    // D17: los ciclos dados de baja no cuentan.
+    const condiciones = ['vp.numero_version = (SELECT MAX(x.numero_version) FROM version_plan x WHERE x.ciclo_id = vp.ciclo_id)', "c.estado <> 'BAJA'"];
     const valores: unknown[] = [];
     if (licenciaturaIds) {
       condiciones.push('c.licenciatura_id IN (?)');

@@ -72,6 +72,8 @@ const describir = ({ entidad, campo, valorNuevo }: Registro): [TipoActividad, st
     if (campo === 'vigencia') return ['CICLOS', 'Corrigió un ciclo de acreditación'];
     if (campo === 'carpeta') return ['CICLOS', 'Creó la carpeta de evidencias de un ciclo'];
     if (campo === 'estado') return ['CICLOS', 'Archivó un ciclo de acreditación como histórico'];
+    if (campo === 'baja') return ['CICLOS', 'Dio de baja un ciclo de acreditación'];
+    if (campo === 'reactivacion') return ['CICLOS', 'Reactivó un ciclo de acreditación dado de baja'];
   }
   return ['OTRO', 'Actualizó información del sistema'];
 };

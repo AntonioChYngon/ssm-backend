@@ -29,6 +29,8 @@ type PlanVigente = {
   vigenciaInicio: string;
   vigenciaFin: string;
   estado: string;
+  /** Última versión del plan; null si la licenciatura aún no captura (con incluirSinPlan). */
+  versionId: string | null;
   recomendaciones: RecomendacionSeguimiento[];
 };
 
@@ -41,7 +43,8 @@ export type DashboardAdmin = {
   porValidar: { planes: number; informes: number };
   alertas: { vencidas: number; licenciaturas: number };
   avance: { licenciatura: string; real: number; esperado: number }[];
-  vencimientos: Alerta[];
+  /** planId: plan validado al que pertenece cada alerta, para abrirlo desde el dashboard. */
+  vencimientos: (Alerta & { planId: string | null })[];
 };
 
 export type DashboardLicenciatura = {
@@ -82,7 +85,7 @@ export class DashboardService {
       ids ? [ids] : [],
     );
     const aprobados = planes.filter((p) => p.estado === 'APROBADO');
-    const alertas = aprobados.flatMap((p) => alertasDe(p.licenciatura, p.recomendaciones, hoy, DIAS_ADMIN));
+    const alertas = aprobados.flatMap((p) => alertasDe(p.licenciatura, p.recomendaciones, hoy, DIAS_ADMIN).map((a) => ({ ...a, planId: p.versionId })));
     const atrasadas = alertas.filter((a) => a.tipo !== 'FECHA_LIMITE');
     return {
       fecha: hoy,
@@ -170,6 +173,7 @@ export class DashboardService {
       vigenciaInicio: String(c.vigencia_inicio).slice(0, 10),
       vigenciaFin: String(c.vigencia_fin).slice(0, 10),
       estado: c.estado ?? '',
+      versionId: c.version_id === null ? null : String(c.version_id),
       recomendaciones: recs
         .filter((r) => c.version_id !== null && String(r.version_id) === String(c.version_id))
         .map((r) => ({
