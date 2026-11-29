@@ -6,7 +6,7 @@
 import { Logger, Provider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -20,6 +20,33 @@ export abstract class ConversorPdf {
 
 export const LIMITE_CONVERSION_MS = 120_000;
 
+export type EjecutarLibreOffice = (binario: string, argumentos: string[], limiteMs: number) => Promise<void>;
+
+const ejecutarLibreOffice: EjecutarLibreOffice = (binario, argumentos, limiteMs) =>
+  new Promise<void>((resolver, rechazar) => {
+    execFile(binario, argumentos, { timeout: limiteMs, windowsHide: true }, (error, _salida, errorSalida) => {
+      if (!error) return resolver();
+      const detalle = String(errorSalida ?? '').trim();
+      if (detalle) error.message = `${error.message}. ${detalle}`;
+      rechazar(error);
+    });
+  });
+
+/**
+ * SOFFICE_BIN sigue teniendo prioridad, pero se prueban también los nombres habituales y las rutas
+ * de instalación de Windows. Así funciona dentro del contenedor y en los equipos de desarrollo.
+ */
+export const binariosLibreOffice = (configurado: string): string[] => {
+  const candidatos = [
+    configurado.trim(),
+    'soffice',
+    'libreoffice',
+    process.env.ProgramFiles ? join(process.env.ProgramFiles, 'LibreOffice', 'program', 'soffice.exe') : '',
+    process.env['ProgramFiles(x86)'] ? join(process.env['ProgramFiles(x86)'], 'LibreOffice', 'program', 'soffice.exe') : '',
+  ];
+  return [...new Set(candidatos.filter(Boolean))];
+};
+
 export class ConversorLibreOffice extends ConversorPdf {
   private readonly logger = new Logger(ConversorLibreOffice.name);
   /** Cola: cada conversión espera a que termine la anterior. */
@@ -28,6 +55,7 @@ export class ConversorLibreOffice extends ConversorPdf {
   constructor(
     private readonly binario: string,
     private readonly limiteMs = LIMITE_CONVERSION_MS,
+    private readonly ejecutarBinario: EjecutarLibreOffice = ejecutarLibreOffice,
   ) {
     super();
   }
@@ -43,20 +71,24 @@ export class ConversorLibreOffice extends ConversorPdf {
     try {
       const entrada = join(dir, `entrada${extension}`);
       await writeFile(entrada, contenido);
-      const perfil = pathToFileURL(join(dir, 'perfil')).href;
-      await new Promise<void>((resolver, rechazar) => {
-        execFile(
-          this.binario,
-          [`-env:UserInstallation=${perfil}`, '--headless', '--norestore', '--convert-to', 'pdf', '--outdir', dir, entrada],
-          { timeout: this.limiteMs, killSignal: 'SIGKILL' },
-          (error) => {
-            if (!error) return resolver();
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return rechazar(new ConversionNoDisponible('LibreOffice no está instalado en el servidor.'));
-            if (error.killed) return rechazar(new ConversionNoDisponible('La conversión tardó demasiado.'));
-            rechazar(new ConversionNoDisponible(`LibreOffice no pudo convertir el archivo: ${error.message}`));
-          },
-        );
-      });
+      const perfilDir = join(dir, 'perfil');
+      await mkdir(perfilDir, { recursive: true });
+      const perfil = pathToFileURL(perfilDir).href;
+      const argumentos = [
+        `-env:UserInstallation=${perfil}`,
+        '--headless',
+        '--nologo',
+        '--nodefault',
+        '--nolockcheck',
+        '--nofirststartwizard',
+        '--norestore',
+        '--convert-to',
+        'pdf',
+        '--outdir',
+        dir,
+        entrada,
+      ];
+      await this.convertirConLibreOffice(argumentos);
       const pdf = await readFile(join(dir, 'entrada.pdf')).catch(() => {
         throw new ConversionNoDisponible('LibreOffice no generó el PDF.');
       });
@@ -68,6 +100,23 @@ export class ConversorLibreOffice extends ConversorPdf {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  }
+
+  private async convertirConLibreOffice(argumentos: string[]): Promise<void> {
+    const candidatos = binariosLibreOffice(this.binario);
+    for (const [indice, candidato] of candidatos.entries()) {
+      try {
+        await this.ejecutarBinario(candidato, argumentos, this.limiteMs);
+        return;
+      } catch (error) {
+        const proceso = error as NodeJS.ErrnoException & { killed?: boolean };
+        if (proceso.code === 'ENOENT' && indice < candidatos.length - 1) continue;
+        if (proceso.code === 'ENOENT') throw new ConversionNoDisponible('LibreOffice no está instalado en el servidor.');
+        if (proceso.killed) throw new ConversionNoDisponible('La conversión tardó demasiado.');
+        throw new ConversionNoDisponible(`LibreOffice no pudo convertir el archivo: ${proceso.message}`);
+      }
+    }
+    throw new ConversionNoDisponible('LibreOffice no está instalado en el servidor.');
   }
 }
 

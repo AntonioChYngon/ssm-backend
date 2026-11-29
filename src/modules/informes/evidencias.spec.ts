@@ -1,7 +1,7 @@
 import { PayloadTooLargeException, ServiceUnavailableException, UnsupportedMediaTypeException } from '@nestjs/common';
 import { UsuarioToken } from '../../common/auth';
 import { ConversionNoDisponible } from './conversor';
-import { EvidenciasInformesService, nombreUtf8 } from './evidencias.service';
+import { bytesMaximosEvidencia, EvidenciasInformesService, limiteTransporteEvidencia, nombreUtf8 } from './evidencias.service';
 
 const PDF = Buffer.from('%PDF-1.7\nprueba');
 const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
@@ -29,6 +29,18 @@ const crear = (convertir: () => Promise<Buffer> = async () => PDF) => {
 };
 
 describe('HU-07 · subida de evidencias', () => {
+  it('deja que un archivo de exactamente 15 MB llegue completo a la validación', () => {
+    const anterior = process.env.EVIDENCIA_MAX_MB;
+    process.env.EVIDENCIA_MAX_MB = '15';
+    try {
+      expect(bytesMaximosEvidencia()).toBe(15 * 1024 * 1024);
+      expect(limiteTransporteEvidencia()).toBe(bytesMaximosEvidencia() + 1);
+    } finally {
+      if (anterior === undefined) delete process.env.EVIDENCIA_MAX_MB;
+      else process.env.EVIDENCIA_MAX_MB = anterior;
+    }
+  });
+
   it('guarda un PDF sin convertirlo, con nombre del sistema, en la carpeta de la recomendación', async () => {
     const { servicio, insert, carpetas, conversor } = crear();
     await expect(servicio.subir(usuario, '10', '55', { originalname: 'Acta.pdf', size: PDF.length, buffer: PDF })).resolves.toBe('detalle');
