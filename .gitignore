@@ -7,3 +7,8 @@ storage/
 .env.local
 npm-debug.log*
 .DS_Store
+# Entornos y cuentas de pruebas: traen correos y contraseñas (el repositorio es público).
+.env.*
+!.env.example
+cuentas-pruebas*.json
+storage-*/
