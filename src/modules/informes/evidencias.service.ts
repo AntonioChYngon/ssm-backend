@@ -18,6 +18,15 @@ export type ArchivoSubido = { originalname: string; size: number; buffer: Buffer
 /** Peso máximo por archivo (EVIDENCIA_MAX_MB). Se lee también en el controlador para el límite de la subida. */
 export const megasEvidencia = () => Number(process.env.EVIDENCIA_MAX_MB) || MB_EVIDENCIA_POR_DEFECTO;
 
+/** Máximo real permitido. La regla de negocio acepta exactamente este número de bytes. */
+export const bytesMaximosEvidencia = () => Math.floor(megasEvidencia() * 1024 * 1024);
+
+/**
+ * Multer marca el archivo como truncado al alcanzar su límite. Se deja pasar un byte adicional para
+ * que un archivo de exactamente 15 MB llegue completo; validarArchivoEvidencia rechaza cualquier byte extra.
+ */
+export const limiteTransporteEvidencia = () => bytesMaximosEvidencia() + 1;
+
 /**
  * Multer entrega el nombre en latin1 aunque el navegador lo mande en UTF-8 ("Ã¡" en vez de "á").
  * Se recupera solo si el resultado es UTF-8 válido; si no, se deja como llegó.

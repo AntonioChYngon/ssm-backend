@@ -19,7 +19,7 @@ import { CapturaInformesService } from './captura.service';
 import { ConsultaInformesService } from './consulta.service';
 import { AvanceDto, DevolverInformeDto, EnlaceDto, FiltrosInformesDto, ReabrirInformeDto, ValidarInformeDto } from './contrato';
 import { conversorPdf } from './conversor';
-import { type ArchivoSubido, EvidenciasInformesService, megasEvidencia } from './evidencias.service';
+import { type ArchivoSubido, EvidenciasInformesService, limiteTransporteEvidencia } from './evidencias.service';
 import { nombreArchivoInforme, reporteInforme } from './reporte';
 import { RevisionInformesService } from './revision.service';
 
@@ -100,7 +100,7 @@ export class InformesController {
   @Post('informes/:id/avances/:recomendacionId/evidencias')
   @Roles(...CAPTURA)
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('archivo', { limits: { fileSize: megasEvidencia() * 1024 * 1024, files: 1 } }))
+  @UseInterceptors(FileInterceptor('archivo', { limits: { fileSize: limiteTransporteEvidencia(), files: 1 } }))
   subirEvidencia(
     @UsuarioActual() usuario: UsuarioToken,
     @Param('id') id: string,
