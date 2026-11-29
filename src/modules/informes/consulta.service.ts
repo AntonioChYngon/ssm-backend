@@ -51,6 +51,8 @@ export class ConsultaInformesService {
     const q = this.consultaBase().where(
       'v.numeroVersion = (SELECT MAX(v2.numero_version) FROM version_informe v2 WHERE v2.informe_id = v.informe_id)',
     );
+    // D17: un ciclo dado de baja no aparece en ninguna lista.
+    q.andWhere("c.estado <> 'BAJA'");
     if (usuario.rol !== Rol.ADMINISTRADOR) q.andWhere('c.licenciaturaId = :propia', { propia: usuario.licenciaturaId ?? '0' });
     if (filtros.licenciaturaId) q.andWhere('c.licenciaturaId = :lic', { lic: filtros.licenciaturaId });
     // HU-13: el Administrador puede elegir una, varias o todas.

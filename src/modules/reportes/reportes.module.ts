@@ -47,6 +47,7 @@ export class FiltroLicenciaturasDto {
 const condicionesCiclo = (cicloId?: string): { condiciones: string[]; valores: unknown[] } => ({
   condiciones: [
     ...(cicloId ? ['c.ciclo_id = ?'] : ["c.estado = 'VIGENTE'", 'c.vigencia_fin >= ?']),
+    "c.estado <> 'BAJA'",
     "vp.estado = 'APROBADO'",
     "vp.numero_version = (SELECT MAX(x.numero_version) FROM version_plan x WHERE x.ciclo_id = vp.ciclo_id AND x.estado = 'APROBADO')",
   ],

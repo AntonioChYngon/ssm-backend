@@ -267,7 +267,9 @@ export class PlanesService {
       .innerJoinAndSelect('c.licenciatura', 'l')
       .innerJoinAndSelect('c.organismo', 'o')
       // Solo la versión más reciente de cada ciclo.
-      .where('v.numeroVersion = (SELECT MAX(v2.numero_version) FROM version_plan v2 WHERE v2.ciclo_id = v.ciclo_id)');
+      .where('v.numeroVersion = (SELECT MAX(v2.numero_version) FROM version_plan v2 WHERE v2.ciclo_id = v.ciclo_id)')
+      // D17: un ciclo dado de baja no aparece en ninguna lista.
+      .andWhere("c.estado <> 'BAJA'");
     if (usuario.rol !== Rol.ADMINISTRADOR) q.andWhere('c.licenciaturaId = :lic', { lic: usuario.licenciaturaId ?? '0' });
     // HU-13: el Administrador puede elegir una, varias o todas.
     if (licenciaturaIds?.length) q.andWhere('c.licenciaturaId IN (:...licenciaturaIds)', { licenciaturaIds });

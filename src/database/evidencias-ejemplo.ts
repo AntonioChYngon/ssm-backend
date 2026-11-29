@@ -1,5 +1,5 @@
 // Datos de desarrollo · PDF de ejemplo para las evidencias de archivo de db/datos_desarrollo.sql.
-// Se escriben en CARPETAS_DIR (la misma carpeta que usa el proveedor "local") solo si aún no existen,
+// Se escriben donde guarda el proveedor de carpetas (CARPETAS_DIR o Drive, D18) solo si aún no existen,
 // y se actualizan su tamaño y checksum en la base. Así HU-08 puede abrir evidencias sin esperar a HU-07.
 import { createHash } from 'node:crypto';
 import { access, mkdir, writeFile } from 'node:fs/promises';
@@ -30,20 +30,43 @@ export const pdfDeEjemplo = (texto: string): Buffer => {
   return Buffer.from(pdf, 'latin1');
 };
 
-export const asegurarArchivosDeEjemplo = async (ds: DataSource, base: string) => {
+/** Dónde viven los archivos de evidencia: el disco (CARPETAS_DIR) o Drive (D18). Rutas lógicas /Evidencias/... */
+export type AlmacenEvidencias = {
+  descripcion: string;
+  existe: (ubicacion: string) => Promise<boolean>;
+  escribir: (ubicacion: string, contenido: Buffer) => Promise<void>;
+};
+
+/** Ruta absoluta dentro de la base; null si la ubicación intenta salir de ella. */
+export const rutaLocal = (base: string, ubicacion: string): string | null => {
+  const raiz = resolve(base);
+  const ruta = resolve(raiz, ...ubicacion.split('/').filter(Boolean));
+  return ruta.startsWith(raiz + sep) ? ruta : null;
+};
+
+export const almacenLocal = (base: string): AlmacenEvidencias => ({
+  descripcion: base,
+  existe: async (ubicacion) => {
+    const ruta = rutaLocal(base, ubicacion);
+    return ruta === null || (await access(ruta).then(() => true, () => false));
+  },
+  escribir: async (ubicacion, contenido) => {
+    const ruta = rutaLocal(base, ubicacion);
+    if (!ruta) return;
+    await mkdir(dirname(ruta), { recursive: true });
+    await writeFile(ruta, contenido);
+  },
+});
+
+export const asegurarArchivosDeEjemplo = async (ds: DataSource, almacen: AlmacenEvidencias) => {
   const filas: Array<{ id: string; ubicacion: string; nombre: string }> = await ds.query(
     "SELECT evidencia_id AS id, ubicacion, nombre_original AS nombre FROM evidencia WHERE origen = 'ARCHIVO' AND nombre_guardado LIKE 'ejemplo-%'",
   );
-  const raiz = resolve(base);
   let creados = 0;
   for (const fila of filas) {
-    const ruta = resolve(raiz, ...fila.ubicacion.split('/').filter(Boolean));
-    if (!ruta.startsWith(raiz + sep)) continue;
-    const existe = await access(ruta).then(() => true, () => false);
-    if (existe) continue;
+    if (await almacen.existe(fila.ubicacion)) continue;
     const pdf = pdfDeEjemplo(`Evidencia de ejemplo (datos de desarrollo): ${fila.nombre}`);
-    await mkdir(dirname(ruta), { recursive: true });
-    await writeFile(ruta, pdf);
+    await almacen.escribir(fila.ubicacion, pdf);
     await ds.query('UPDATE evidencia SET tamano_bytes = ?, checksum_sha256 = ? WHERE evidencia_id = ?', [
       pdf.length,
       createHash('sha256').update(pdf).digest('hex'),

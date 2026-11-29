@@ -86,6 +86,7 @@ CREATE TABLE organismo_acreditador (
 --   * nombre: el que se muestra y nombra la carpeta, p. ej. "2024-2029".
 --   * carpeta_ruta / carpeta_url: carpeta de evidencias /Evidencias/[Licenciatura]/[nombre]/ (nunca se borra).
 --   * licenciatura_vigente: emula un índice parcial para permitir un solo ciclo VIGENTE por licenciatura.
+--   * estado BAJA (D17): baja lógica para corregir un ciclo mal registrado; conserva todo lo capturado.
 CREATE TABLE ciclo_acreditacion (
     ciclo_id              BIGINT AUTO_INCREMENT PRIMARY KEY,
     licenciatura_id       BIGINT NOT NULL,
@@ -103,7 +104,7 @@ CREATE TABLE ciclo_acreditacion (
     CONSTRAINT fk_ciclo_licenciatura FOREIGN KEY (licenciatura_id) REFERENCES licenciatura(licenciatura_id),
     CONSTRAINT fk_ciclo_organismo FOREIGN KEY (organismo_id) REFERENCES organismo_acreditador(organismo_id),
     CONSTRAINT ck_ciclo_fechas CHECK (vigencia_inicio <= vigencia_fin AND fecha_emision <= vigencia_fin),
-    CONSTRAINT ck_ciclo_estado CHECK (estado IN ('VIGENTE', 'CERRADO', 'HISTORICO')),
+    CONSTRAINT ck_ciclo_estado CHECK (estado IN ('VIGENTE', 'CERRADO', 'HISTORICO', 'BAJA')),
     CONSTRAINT uq_ciclo_lic_organismo_emision UNIQUE (licenciatura_id, organismo_id, fecha_emision),
     UNIQUE KEY uq_ciclo_vigente_por_licenciatura (licenciatura_vigente)
 ) ENGINE=InnoDB;

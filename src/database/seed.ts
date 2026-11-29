@@ -19,6 +19,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import { Rol } from '../common/enums';
 import { esContrasenaSegura, esCorreoInstitucional, leerDominios } from '../modules/auth/dominio';
 import { CUENTAS_COORDINACIONES } from './cuentas-coordinaciones';
+import { almacenDeEvidencias } from './almacen';
 import { asegurarArchivosDeEjemplo } from './evidencias-ejemplo';
 import { AsignacionUsuario, Coordinacion, ENTIDADES_ACCESO, Licenciatura, Usuario } from './entities';
 
@@ -145,9 +146,9 @@ const main = async () => {
       await ds.transaction((tx) => tx.query(leerSql('datos_historicos.sql')));
       console.log('✔ Ciclo histórico de prueba cargado (Derecho 2019-2024, con plan, informes y evidencias).');
     }
-    const carpetas = process.env.CARPETAS_DIR ?? 'storage';
-    const archivos = await asegurarArchivosDeEjemplo(ds, carpetas);
-    if (archivos.total) console.log(`✔ PDF de ejemplo de evidencias en ${carpetas}: ${archivos.creados} creados, ${archivos.total - archivos.creados} ya existían.`);
+    const almacen = almacenDeEvidencias();
+    const archivos = await asegurarArchivosDeEjemplo(ds, almacen);
+    if (archivos.total) console.log(`✔ PDF de ejemplo de evidencias en ${almacen.descripcion}: ${archivos.creados} creados, ${archivos.total - archivos.creados} ya existían.`);
   }
 
   if (process.env.SEED_CICLOS_REALES === 'true') {
