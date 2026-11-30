@@ -36,7 +36,9 @@ import {
 } from 'class-validator';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { Roles, UsuarioActual, UsuarioToken } from '../../common/auth';
+import { evidenciasPorRecomendacion, ultimosAvances } from '../../common/avances';
 import { leerLicenciaturaIds } from '../../common/licenciaturas';
+import { type Semaforo, semaforoDe, umbralesSemaforo } from '../../common/semaforo';
 import { EstadoVersion, Rol } from '../../common/enums';
 import { Licenciatura } from '../../database/entities';
 import {
@@ -121,6 +123,8 @@ export type RecomendacionPlan = {
   fechaCumplimiento: string | null;
   /** Observación del Administrador en la última devolución. */
   observacion: string | null;
+  /** D19: riesgo a hoy con el % del último informe. Solo en planes validados (antes no hay seguimiento). */
+  semaforo: Semaforo | null;
 };
 
 export type RevisionResumen = {
@@ -681,8 +685,10 @@ export class PlanesService {
         areaResponsable: r.areaResponsable,
         fechaCumplimiento: r.fechaCumplimiento,
         observacion: observacionDe.get(r.id) ?? null,
+        semaforo: null,
       })),
     );
+    if (version.estado === EstadoVersion.APROBADO) await this.agregarSemaforos(recomendacionesDetalle);
     const totales = await this.totalesPorVersion([version.id]);
     return {
       ...this.resumen(version, totales.get(version.id)),
@@ -694,6 +700,21 @@ export class PlanesService {
       ultimaRevision: revision ? this.resumenRevision(revision) : null,
       revisiones: revisiones.map((r) => this.resumenRevision(r)),
     };
+  }
+
+  /** D19: semáforo de cada recomendación de un plan validado, con el % y las evidencias de sus informes. */
+  private async agregarSemaforos(recomendaciones: RecomendacionPlan[]) {
+    const ids = recomendaciones.map((r) => r.id);
+    const [avances, evidencias] = await Promise.all([ultimosAvances(this.dataSource, ids), evidenciasPorRecomendacion(this.dataSource, ids)]);
+    const hoy = hoyEnMexico();
+    const umbrales = umbralesSemaforo();
+    for (const r of recomendaciones) {
+      r.semaforo = semaforoDe(
+        { fechaCumplimiento: r.fechaCumplimiento, metas: r.metas, avance: avances.get(r.id) ?? null, evidencias: evidencias.get(r.id) ?? 0 },
+        hoy,
+        umbrales,
+      );
+    }
   }
 
   private resumenRevision(revision: RevisionPlan): RevisionResumen {

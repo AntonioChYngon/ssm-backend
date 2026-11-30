@@ -4,6 +4,7 @@ import { Type } from 'class-transformer';
 import { IsArray, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { EstadoVersion } from '../../common/enums';
 import { PATRON_LICENCIATURAS } from '../../common/licenciaturas';
+import type { Semaforo } from '../../common/semaforo';
 import type { RevisionResumen } from '../planes/planes.module';
 import type { BloqueoInforme } from './reglas';
 
@@ -68,6 +69,8 @@ export type AvanceDetalle = {
   /** Observación del Administrador en la última devolución o reapertura. */
   observacionRevision: string | null;
   evidencias: EvidenciaInforme[];
+  /** D19: riesgo con el % y las evidencias de este informe, a hoy o a la fecha de corte si ya pasó. */
+  semaforo: Semaforo;
 };
 
 export type InformeDetalle = InformeResumen & {

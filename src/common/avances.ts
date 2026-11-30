@@ -27,6 +27,20 @@ export const ultimosAvances = async (
   return avances;
 };
 
+/** recomendacionId → evidencias registradas en cualquier informe (semáforo, D19). Las que no tienen ninguna no vienen. */
+export const evidenciasPorRecomendacion = async (ds: DataSource | EntityManager, recomendacionIds: readonly string[]) => {
+  const conteo = new Map<string, number>();
+  if (!recomendacionIds.length) return conteo;
+  const filas: { recomendacion: string | number; total: string | number }[] = await ds.query(
+    `SELECT ar.recomendacion_id AS recomendacion, COUNT(*) AS total
+     FROM evidencia e JOIN avance_recomendacion ar ON ar.avance_id = e.avance_id
+     WHERE ar.recomendacion_id IN (?) GROUP BY ar.recomendacion_id`,
+    [recomendacionIds],
+  );
+  for (const f of filas) conteo.set(String(f.recomendacion), Number(f.total));
+  return conteo;
+};
+
 /** Promedio entero de varios %; null sin datos. */
 export const avanceConsolidado = (porcentajes: readonly number[]) =>
   porcentajes.length ? Math.round(porcentajes.reduce((a, b) => a + b, 0) / porcentajes.length) : null;
