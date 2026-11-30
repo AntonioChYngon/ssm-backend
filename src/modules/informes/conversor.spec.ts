@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { binariosLibreOffice, ConversionNoDisponible, ConversorLibreOffice, type EjecutarLibreOffice } from './conversor';
 
-const PDF = Buffer.from('%PDF-1.7\narchivo convertido');
+const PDF = Buffer.from('%PDF-1.7\narchivo convertido\n%%EOF\n');
 const OFFICE = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
 
 const escribirPdf: EjecutarLibreOffice = async (_binario, argumentos) => {
@@ -37,7 +37,35 @@ describe('HU-07 · conversión automática a PDF', () => {
   });
 
   it('informa el fallo si LibreOffice no genera un PDF', async () => {
-    const conversor = new ConversorLibreOffice('soffice', 1_000, async () => undefined);
-    await expect(conversor.convertir(OFFICE, '.pptx')).rejects.toThrow(ConversionNoDisponible);
+    const conversor = new ConversorLibreOffice('soffice', 300, async () => undefined);
+    await expect(conversor.convertir(OFFICE, '.pptx')).rejects.toMatchObject({ motivo: 'SIN_PDF' });
+  });
+
+  it('espera el PDF cuando el lanzador regresa antes de terminar (Windows)', async () => {
+    const tardio: EjecutarLibreOffice = async (binario, argumentos, limiteMs) => {
+      setTimeout(() => void escribirPdf(binario, argumentos, limiteMs), 400);
+    };
+    const conversor = new ConversorLibreOffice('soffice', 3_000, tardio);
+    await expect(conversor.convertir(OFFICE, '.xlsx')).resolves.toEqual(PDF);
+  });
+
+  it('distingue "no instalado" cuando ningún candidato existe', async () => {
+    const noExiste: EjecutarLibreOffice = async () => {
+      throw Object.assign(new Error('no encontrado'), { code: 'ENOENT' });
+    };
+    const conversor = new ConversorLibreOffice('soffice', 1_000, noExiste);
+    await expect(conversor.convertir(OFFICE, '.docx')).rejects.toMatchObject({ motivo: 'NO_INSTALADO' });
+    await expect(conversor.convertir(OFFICE, '.docx')).rejects.toBeInstanceOf(ConversionNoDisponible);
+  });
+
+  it('en Windows prueba primero soffice.com (consola, sí espera) y las rutas de instalación', () => {
+    const entorno = { ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)' };
+    const candidatos = binariosLibreOffice('C:\\Program Files\\LibreOffice\\program\\soffice.exe', 'win32', entorno);
+    expect(candidatos[0]).toMatch(/soffice\.com$/);
+    expect(candidatos[1]).toMatch(/soffice\.exe$/);
+    expect(candidatos.some((c) => c.includes('Program Files (x86)') && c.endsWith('soffice.com'))).toBe(true);
+    expect(new Set(candidatos).size).toBe(candidatos.length);
+    // En Linux (contenedor) no se agregan rutas de Windows.
+    expect(binariosLibreOffice('soffice', 'linux', entorno)).toEqual(['soffice', 'libreoffice']);
   });
 });
