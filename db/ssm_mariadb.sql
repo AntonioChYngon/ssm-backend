@@ -408,6 +408,13 @@ CREATE TABLE notificacion (
     CONSTRAINT ck_notificacion_estado CHECK (estado IN ('PENDIENTE', 'ENVIADA', 'FALLIDA'))
 ) ENGINE=InnoDB;
 
+-- D21: marcas del sistema para el panel técnico (última ejecución de recordatorios, último respaldo). JSON en texto.
+CREATE TABLE marca_sistema (
+    clave           VARCHAR(60) PRIMARY KEY,
+    valor           TEXT NOT NULL,
+    actualizado_en  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
 -- La bitácora guarda valores como texto para admitir distintos tipos de campo.
 -- entidad/entidad_id permite auditar distintas tablas; la aplicación debe validar permisos.
 CREATE TABLE registro_auditoria (

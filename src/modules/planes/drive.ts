@@ -10,6 +10,7 @@
 import { Logger } from '@nestjs/common';
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import { conLimite, type EstadoServicio } from '../sistema/reglas';
 import { type ArchivoGuardado, ArchivoNoEncontrado, type CarpetaCiclo, ProveedorCarpetas } from './carpetas';
 
 const URL_TOKEN = 'https://oauth2.googleapis.com/token';
@@ -153,6 +154,23 @@ export class CarpetasDrive extends ProveedorCarpetas {
     const respuesta = await this.cliente.descargar(archivo.id);
     if (!respuesta.body) throw new ArchivoNoEncontrado(`Drive no entregó el contenido de ${ubicacion}.`);
     return { contenido: Readable.fromWeb(respuesta.body as unknown as WebReadableStream), tamano: Number(archivo.size ?? 0) };
+  }
+
+  /** Panel técnico (D21): renueva el acceso y busca la carpeta raíz, sin crearla. */
+  async verificar(): Promise<EstadoServicio> {
+    const inicio = Date.now();
+    try {
+      const raiz = await conLimite(this.cliente.buscar(this.nombreRaiz, 'root', true));
+      return raiz
+        ? { estado: 'OK', detalle: 'Google Drive conectado y la carpeta raíz existe.', ms: Date.now() - inicio }
+        : { estado: 'ADVERTENCIA', detalle: 'Google Drive conectado; la carpeta raíz se creará con el primer ciclo o evidencia.', ms: Date.now() - inicio };
+    } catch (error) {
+      const estado = error instanceof ErrorDrive ? error.estado : 0;
+      const detalle = estado === 400 || estado === 401
+        ? 'Google rechazó el permiso de Drive: vuelve a correr npm run drive:autorizar.'
+        : 'No se pudo conectar con Google Drive.';
+      return { estado: 'ERROR', detalle, ms: Date.now() - inicio };
+    }
   }
 
   /** ¿Ya está ese archivo en Drive? (seed y drive:sincronizar). */

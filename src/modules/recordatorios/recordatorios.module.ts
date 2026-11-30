@@ -23,6 +23,7 @@ import {
   RecomendacionSeguimiento,
   TIPOS_CON_AVISO,
 } from './reglas';
+import { guardarMarca } from '../../common/marcas';
 
 @Entity('recordatorio_enviado')
 export class RecordatorioEnviado {
@@ -89,8 +90,11 @@ export class RecordatoriosService implements OnApplicationBootstrap, OnModuleDes
     try {
       const r = await this.ejecutar();
       this.logger.log(`Recordatorios ${r.fecha}: ${r.licenciaturas} licenciaturas revisadas, ${r.avisosNuevos} avisos nuevos.`);
+      await guardarMarca(this.ds, 'recordatorios', { fecha: new Date().toISOString(), ok: true, licenciaturas: r.licenciaturas, recordatorios: r.recordatorios, avisosNuevos: r.avisosNuevos });
     } catch (error) {
       this.logger.error('Falló la revisión de recordatorios', error as Error);
+      // D21: el panel técnico muestra que falló (sin el detalle del error, que queda en la consola).
+      await guardarMarca(this.ds, 'recordatorios', { fecha: new Date().toISOString(), ok: false });
     } finally {
       this.programar(msHastaLaHora(this.hora));
     }

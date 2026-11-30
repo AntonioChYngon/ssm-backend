@@ -12,3 +12,6 @@ npm-debug.log*
 !.env.example
 cuentas-pruebas*.json
 storage-*/
+# D21: respaldos de la base (npm run respaldo); traen datos reales.
+respaldos/
+*.sql.gz
