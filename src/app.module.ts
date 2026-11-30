@@ -9,6 +9,7 @@ import { ENTIDADES_ACCESO } from './database/entities';
 import { ENTIDADES_PLAN } from './database/plan.entities';
 import { AuditoriaModule } from './modules/auditoria/auditoria.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { CalendarioModule } from './modules/calendario/calendario.module';
 import { CorreoModule } from './modules/correo/correo.module';
 import { InformesModule } from './modules/informes/informes.module';
 import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
@@ -73,6 +74,7 @@ import { UsuariosModule } from './modules/usuarios/usuarios.module';
     TransversalesModule, // HU-17
     HistoricoModule, // HU-16
     DashboardModule, // Dashboards con datos reales
+    CalendarioModule, // Mejora 5 · calendario (D20)
     UsuariosModule, // HU-02
   ],
   providers: [
