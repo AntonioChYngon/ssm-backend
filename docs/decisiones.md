@@ -230,6 +230,21 @@ Plan completo y lista de decisiones en el proyecto del equipo (`bloque-informe-p
   (HU-09) se hace desde Drive.
 - **App en "Producción":** con la app OAuth en "Prueba", Google vence el refresh token a los 7 días.
 
+## D19 · Semáforo de riesgo de las recomendaciones · 29/11/2026
+- **Reglas deterministas** en `src/common/semaforo.ts` (función pura, con pruebas en cada límite). Gana la primera que
+  aplica: 100 % → verde "Cumplida"; sin fecha de cumplimiento o sin metas con fecha y % → gris; venció sin 100 % → rojo;
+  avance `SEMAFORO_PUNTOS_ROJO` (10) puntos o más debajo de lo esperado → rojo; sin avance capturado → gris; faltan
+  `SEMAFORO_DIAS_AMARILLO` (30) días o menos → amarillo; debajo de lo esperado por menos puntos → amarillo; avance sin
+  evidencias → amarillo (`SEMAFORO_SIN_EVIDENCIA_AMARILLO`); lo demás → verde "En tiempo".
+- **Lo esperado** es el mayor % de las metas cuya fecha compromiso ya llegó (como HU-08 y HU-10), así que el semáforo no
+  contradice los recordatorios. El avance es el del último informe capturado (D13); las evidencias cuentan las de
+  cualquier informe de la recomendación.
+- **Dónde:** plan validado (a hoy; en borrador o en validación no hay seguimiento y va `null`), informe (con su propio
+  % y evidencias, a hoy o a su fecha de corte si ya pasó) y dashboards (conteo por color; la coordinación ve además las
+  5 rojas o amarillas más urgentes).
+- **Configuración por variables**; un valor inválido usa el predeterminado. Una pantalla de ajustes necesitaría tabla y
+  queda para después si el equipo la pide.
+
 ## Bases de datos existentes
 Cada cambio de esquema tiene su script en `db/migraciones/`. En desarrollo es más fácil recrear la base:
 `podman compose down`, `podman volume rm ssm-backend_ssm-db`, `podman compose up -d db correo` y `npm run seed`.

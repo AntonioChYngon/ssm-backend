@@ -6,6 +6,7 @@ import { DataSource, Repository } from 'typeorm';
 import { UsuarioToken } from '../../common/auth';
 import { EstadoVersion, Rol } from '../../common/enums';
 import { leerLicenciaturaIds } from '../../common/licenciaturas';
+import { semaforoDe, umbralesSemaforo } from '../../common/semaforo';
 import {
   AvanceRecomendacion,
   CicloAcreditacion,
@@ -173,6 +174,10 @@ export class ConsultaInformesService {
       ultima.observaciones.filter((o) => o.recomendacionId).forEach((o) => observacionDe.set(o.recomendacionId as string, o.comentario));
     }
 
+    // D19: un informe ya cerrado se mide a su fecha de corte; el del semestre en curso, a hoy.
+    const hoy = hoyEnMexico();
+    const fechaSemaforo = informe.fechaCorte < hoy ? informe.fechaCorte : hoy;
+    const umbrales = umbralesSemaforo();
     let numero = 0;
     const filas: AvanceDetalle[] = indicadores.flatMap((ind) =>
       ind.recomendaciones.map((r) => {
@@ -193,6 +198,11 @@ export class ConsultaInformesService {
           evidenciaObligatoria: evidenciaObligatoria(porcentaje),
           observacionRevision: observacionDe.get(r.id) ?? null,
           evidencias: (avance?.evidencias ?? []).map((e) => this.evidencia(e)),
+          semaforo: semaforoDe(
+            { fechaCumplimiento: r.fechaCumplimiento, metas, avance: porcentaje, evidencias: avance?.evidencias?.length ?? 0 },
+            fechaSemaforo,
+            umbrales,
+          ),
         };
       }),
     );

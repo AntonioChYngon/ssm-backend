@@ -10,9 +10,10 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { IsOptional, Matches } from 'class-validator';
 import { DataSource } from 'typeorm';
 import { Roles, UsuarioActual, UsuarioToken } from '../../common/auth';
-import { ultimosAvances } from '../../common/avances';
+import { evidenciasPorRecomendacion, ultimosAvances } from '../../common/avances';
 import { Rol } from '../../common/enums';
 import { leerLicenciaturaIds, PATRON_LICENCIATURAS } from '../../common/licenciaturas';
+import { type ColorSemaforo, type ConteoSemaforo, contarSemaforos, semaforoDe, umbralesSemaforo } from '../../common/semaforo';
 import { hoyEnMexico } from '../planes/reglas';
 import type { RecomendacionSeguimiento } from '../recordatorios/reglas';
 import { Alerta, alertasDe, avanceContraEsperado, MetaProxima, metasProximas, ordenarAlertas } from './reglas';
@@ -20,6 +21,14 @@ import { Alerta, alertasDe, avanceContraEsperado, MetaProxima, metasProximas, or
 /** Días hacia adelante para "fechas límite próximas" en los dashboards. */
 const DIAS_ADMIN = 30;
 const DIAS_LICENCIATURA = 15;
+/** Recomendaciones en riesgo que se listan en el dashboard de la coordinación. */
+const MAXIMO_EN_RIESGO = 5;
+
+/** Recomendación del dashboard: la de los recordatorios más lo que el semáforo necesita (D19). */
+type RecomendacionDashboard = RecomendacionSeguimiento & { numero: number; capturado: boolean; evidencias: number };
+
+/** Recomendación roja o amarilla para la lista "En riesgo" de la coordinación. */
+export type RecomendacionEnRiesgo = { numero: number; recomendacion: string; color: ColorSemaforo; motivo: string };
 
 type PlanVigente = {
   licenciaturaId: string;
@@ -31,7 +40,7 @@ type PlanVigente = {
   estado: string;
   /** Última versión del plan; null si la licenciatura aún no captura (con incluirSinPlan). */
   versionId: string | null;
-  recomendaciones: RecomendacionSeguimiento[];
+  recomendaciones: RecomendacionDashboard[];
 };
 
 /** Contratos (DashboardAdmin y DashboardLicenciatura en ssm-frontend/src/lib/types.ts). */
@@ -42,7 +51,10 @@ export type DashboardAdmin = {
   planesValidados: number;
   porValidar: { planes: number; informes: number };
   alertas: { vencidas: number; licenciaturas: number };
-  avance: { licenciatura: string; real: number; esperado: number }[];
+  /** semaforo: recomendaciones de cada licenciatura por color (D19). */
+  avance: { licenciatura: string; real: number; esperado: number; semaforo: ConteoSemaforo }[];
+  /** Total de todas las licenciaturas con plan validado. */
+  semaforo: ConteoSemaforo;
   /** planId: plan validado al que pertenece cada alerta, para abrirlo desde el dashboard. */
   vencimientos: (Alerta & { planId: string | null })[];
 };
@@ -57,6 +69,9 @@ export type DashboardLicenciatura = {
   vencidas: number;
   avance: { real: number; esperado: number };
   metas: MetaProxima[];
+  /** D19: recomendaciones por color (solo con plan validado) y las rojas y amarillas más urgentes. */
+  semaforo: ConteoSemaforo;
+  enRiesgo: RecomendacionEnRiesgo[];
 };
 
 export class FiltroDashboardDto {
@@ -94,7 +109,8 @@ export class DashboardService {
       planesValidados: aprobados.length,
       porValidar: { planes: planes.filter((p) => p.estado === 'EN_REVISION').length, informes: Number(informes) },
       alertas: { vencidas: atrasadas.length, licenciaturas: new Set(atrasadas.map((a) => a.licenciatura)).size },
-      avance: aprobados.map((p) => ({ licenciatura: p.licenciatura, ...avanceContraEsperado(p.recomendaciones, hoy) })),
+      avance: aprobados.map((p) => ({ licenciatura: p.licenciatura, ...avanceContraEsperado(p.recomendaciones, hoy), semaforo: contarSemaforos(this.semaforos(p, hoy)) })),
+      semaforo: contarSemaforos(aprobados.flatMap((p) => this.semaforos(p, hoy))),
       vencimientos: ordenarAlertas(alertas).slice(0, 8),
     };
   }
@@ -102,10 +118,14 @@ export class DashboardService {
   async licenciatura(usuario: UsuarioToken): Promise<DashboardLicenciatura> {
     const hoy = hoyEnMexico();
     const [plan] = usuario.licenciaturaId ? await this.planesVigentes(hoy, [usuario.licenciaturaId], true) : [];
-    const vacio = { fecha: hoy, ciclo: null, planEstado: null, recomendaciones: 0, atendidas: 0, porVencer: 0, vencidas: 0, avance: { real: 0, esperado: 0 }, metas: [] };
+    const vacio = {
+      fecha: hoy, ciclo: null, planEstado: null, recomendaciones: 0, atendidas: 0, porVencer: 0, vencidas: 0,
+      avance: { real: 0, esperado: 0 }, metas: [], semaforo: contarSemaforos([]), enRiesgo: [],
+    };
     if (!plan) return vacio;
     const recs = plan.recomendaciones;
     const alertas = alertasDe(plan.licenciatura, recs, hoy, DIAS_LICENCIATURA);
+    const semaforos = this.semaforos(plan, hoy);
     return {
       fecha: hoy,
       ciclo: { nombre: plan.ciclo, licenciatura: plan.licenciatura, organismo: plan.organismo, vigenciaInicio: plan.vigenciaInicio, vigenciaFin: plan.vigenciaFin },
@@ -116,7 +136,22 @@ export class DashboardService {
       vencidas: alertas.filter((a) => a.tipo !== 'FECHA_LIMITE').length,
       avance: avanceContraEsperado(recs, hoy),
       metas: metasProximas(recs, hoy),
+      semaforo: contarSemaforos(semaforos),
+      enRiesgo: semaforos
+        .map((sem, i) => ({ numero: recs[i]!.numero, recomendacion: recs[i]!.recomendacion, color: sem.color, motivo: sem.motivo }))
+        .filter((r) => r.color === 'ROJO' || r.color === 'AMARILLO')
+        .sort((a, b) => (a.color === b.color ? a.numero - b.numero : a.color === 'ROJO' ? -1 : 1))
+        .slice(0, MAXIMO_EN_RIESGO),
     };
+  }
+
+  /** D19: semáforo de cada recomendación de un plan; vacío si el plan aún no está validado (no hay seguimiento). */
+  private semaforos(plan: PlanVigente, hoy: string) {
+    if (plan.estado !== 'APROBADO') return [];
+    const umbrales = umbralesSemaforo();
+    return plan.recomendaciones.map((r) =>
+      semaforoDe({ fechaCumplimiento: r.fechaCumplimiento, metas: r.metas, avance: r.capturado ? r.avanceActual : null, evidencias: r.evidencias }, hoy, umbrales),
+    );
   }
 
   /**
@@ -163,7 +198,7 @@ export class DashboardService {
           [recIds],
         )
       : [];
-    const avances = await ultimosAvances(this.ds, recIds);
+    const [avances, evidencias] = await Promise.all([ultimosAvances(this.ds, recIds), evidenciasPorRecomendacion(this.ds, recIds)]);
     const fecha = (v: string | null) => (v ? String(v).slice(0, 10) : null);
     return conPlan.map((c) => ({
       licenciaturaId: String(c.licenciatura_id),
@@ -176,8 +211,10 @@ export class DashboardService {
       versionId: c.version_id === null ? null : String(c.version_id),
       recomendaciones: recs
         .filter((r) => c.version_id !== null && String(r.version_id) === String(c.version_id))
-        .map((r) => ({
+        .map((r, i) => ({
           id: String(r.id),
+          // Mismo orden que el plan (indicador y recomendación), así coincide con "Recomendación N".
+          numero: i + 1,
           indicador: r.clave ? `${r.clave} ${r.indicador}` : r.indicador,
           recomendacion: r.descripcion,
           fechaCumplimiento: fecha(r.fecha),
@@ -185,6 +222,8 @@ export class DashboardService {
             .filter((m) => String(m.rec) === String(r.id))
             .map((m) => ({ id: String(m.id), descripcion: m.descripcion, fechaCompromiso: fecha(m.fecha), porcentajeEsperado: m.porcentaje === null ? null : Number(m.porcentaje) })),
           avanceActual: avances.get(String(r.id)) ?? 0,
+          capturado: avances.has(String(r.id)),
+          evidencias: evidencias.get(String(r.id)) ?? 0,
         })),
     }));
   }
