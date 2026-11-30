@@ -245,6 +245,22 @@ Plan completo y lista de decisiones en el proyecto del equipo (`bloque-informe-p
 - **Configuración por variables**; un valor inválido usa el predeterminado. Una pantalla de ajustes necesitaría tabla y
   queda para después si el equipo la pide.
 
+## D20 · Calendario y línea del tiempo del ciclo · 29/11/2026
+- **Solo lectura**, sin tablas nuevas: `GET /calendario?desde&hasta&licenciaturaIds&cicloId&area&tipos` arma los eventos
+  de los ciclos (no dados de baja) cuya vigencia toca el rango. Máximo 400 días por consulta; sin fechas, de 30 días
+  atrás a 6 meses adelante.
+- **Eventos:** `META` (fecha compromiso y % esperado), `CUMPLIMIENTO` (fecha de cumplimiento), `ENTREGA` (corte de cada
+  periodo semestral de D9, exista o no el informe), `RECORDATORIO` (avisos enviados de `recordatorio_enviado`) y `CICLO`
+  (inicio y fin de la vigencia; al fin se cierra la captura).
+- **Estado:** `CUMPLIDA` si el último avance capturado (D13) alcanzó el % de la meta o 100 % en el cumplimiento; `VENCIDA`
+  si la fecha pasó sin alcanzarlo (o el periodo cerró sin enviar el informe); `ENTREGADA` con el informe enviado o
+  validado; `PENDIENTE` lo demás; `INFORMATIVO` para avisos y fechas del ciclo. "Vencimientos" es el filtro de estado
+  `VENCIDA` en la pantalla.
+- **Permisos:** Administración ve todas las licenciaturas (filtro HU-13); Captura y Auxiliar solo la suya aunque pidan
+  otra. Cada evento trae el enlace a la pantalla donde se atiende según el rol.
+- **Área:** es texto libre en el plan; el filtro compara sin mayúsculas ni acentos y deja fuera los eventos sin área
+  (entregas y fechas del ciclo).
+
 ## Bases de datos existentes
 Cada cambio de esquema tiene su script en `db/migraciones/`. En desarrollo es más fácil recrear la base:
 `podman compose down`, `podman volume rm ssm-backend_ssm-db`, `podman compose up -d db correo` y `npm run seed`.
