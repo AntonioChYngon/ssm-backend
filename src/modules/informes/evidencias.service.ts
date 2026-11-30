@@ -10,7 +10,7 @@ import { type ArchivoGuardado, ProveedorCarpetas } from '../planes/carpetas';
 import { CapturaInformesService } from './captura.service';
 import { ConsultaInformesService } from './consulta.service';
 import type { InformeDetalle } from './contrato';
-import { ConversionNoDisponible, ConversorPdf } from './conversor';
+import { ConversionNoDisponible, ConversorPdf, TEXTO_MOTIVO } from './conversor';
 import { ArchivoNoPermitido, type ExtensionEvidencia, MB_EVIDENCIA_POR_DEFECTO, rutaCarpetaEvidencias, validarArchivoEvidencia } from './reglas';
 
 export type ArchivoSubido = { originalname: string; size: number; buffer: Buffer };
@@ -70,7 +70,10 @@ export class EvidenciasInformesService {
       pdf = extension === '.pdf' ? archivo.buffer : await this.conversor.convertir(archivo.buffer, extension);
     } catch (error) {
       if (error instanceof ConversionNoDisponible) {
-        throw new ServiceUnavailableException('No pudimos convertir el archivo a PDF. Reintenta, súbelo ya como PDF o agrega la evidencia como enlace.');
+        // El motivo es un texto fijo (TEXTO_MOTIVO): el detalle técnico queda solo en la consola del backend.
+        throw new ServiceUnavailableException(
+          `No pudimos convertir el archivo a PDF: ${TEXTO_MOTIVO[error.motivo]}. Reintenta, súbelo ya como PDF o agrega la evidencia como enlace.`,
+        );
       }
       throw error;
     }

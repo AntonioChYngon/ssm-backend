@@ -8,11 +8,28 @@ import { ConfigService } from '@nestjs/config';
 import { execFile } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type EstadoServicio, LIMITE_REVISION_MS, mensajeSeguro } from '../sistema/reglas';
 
-export class ConversionNoDisponible extends Error {}
+/** Por qué no se pudo convertir. Se muestra a la coordinación con un texto fijo (nunca rutas ni salida de LibreOffice). */
+export type MotivoConversion = 'NO_INSTALADO' | 'TIEMPO' | 'SIN_PDF' | 'FALLO';
+
+export const TEXTO_MOTIVO: Record<MotivoConversion, string> = {
+  NO_INSTALADO: 'LibreOffice no está instalado en el servidor',
+  TIEMPO: 'la conversión tardó demasiado',
+  SIN_PDF: 'LibreOffice no generó el PDF; revisa que el archivo abra bien',
+  FALLO: 'LibreOffice falló al convertir el archivo',
+};
+
+export class ConversionNoDisponible extends Error {
+  constructor(
+    mensaje: string,
+    readonly motivo: MotivoConversion = 'FALLO',
+  ) {
+    super(mensaje);
+  }
+}
 
 export abstract class ConversorPdf {
   /** Recibe el archivo original y su extensión (.docx, .xlsx, .pptx) y devuelve el PDF. */
@@ -51,15 +68,36 @@ const ejecutarLibreOffice: EjecutarLibreOffice = (binario, argumentos, limiteMs)
  * SOFFICE_BIN sigue teniendo prioridad, pero se prueban también los nombres habituales y las rutas
  * de instalación de Windows. Así funciona dentro del contenedor y en los equipos de desarrollo.
  */
-export const binariosLibreOffice = (configurado: string): string[] => {
+export const binariosLibreOffice = (configurado: string, plataforma: NodeJS.Platform = process.platform, entorno: NodeJS.ProcessEnv = process.env): string[] => {
+  const windows = plataforma === 'win32';
+  // En Windows, soffice.exe es un lanzador que puede regresar ANTES de terminar la conversión (y entonces el PDF aún no
+  // existe). soffice.com es la versión de consola: espera a que LibreOffice termine. Se prueba primero.
+  const conConsola = (ruta: string) => (windows && /soffice\.exe$/i.test(ruta) ? [ruta.replace(/soffice\.exe$/i, 'soffice.com'), ruta] : [ruta]);
+  const instalacion = (carpeta: string | undefined) => (carpeta ? conConsola(win32.join(carpeta, 'LibreOffice', 'program', 'soffice.exe')) : []);
   const candidatos = [
-    configurado.trim(),
+    ...conConsola(configurado.trim()),
+    ...(windows ? [...instalacion(entorno.ProgramFiles), ...instalacion(entorno['ProgramFiles(x86)']), ...instalacion(entorno.LOCALAPPDATA && win32.join(entorno.LOCALAPPDATA, 'Programs'))] : []),
     'soffice',
     'libreoffice',
-    process.env.ProgramFiles ? join(process.env.ProgramFiles, 'LibreOffice', 'program', 'soffice.exe') : '',
-    process.env['ProgramFiles(x86)'] ? join(process.env['ProgramFiles(x86)'], 'LibreOffice', 'program', 'soffice.exe') : '',
   ];
   return [...new Set(candidatos.filter(Boolean))];
+};
+
+/** Espera máxima a que aparezca el PDF después de que LibreOffice regresa (lanzadores que no esperan). */
+export const ESPERA_PDF_MS = 20_000;
+
+const pausa = (ms: number) => new Promise((resolver) => setTimeout(resolver, ms));
+
+/** Lee el PDF; si aún no existe, lo vuelve a buscar cada 250 ms hasta `esperaMs`. */
+const leerCuandoExista = async (ruta: string, esperaMs: number): Promise<Buffer | null> => {
+  const limite = Date.now() + esperaMs;
+  for (;;) {
+    const pdf = await readFile(ruta).catch(() => null);
+    // Un PDF a medio escribir no trae aún el cierre %%EOF: se espera a que termine.
+    if (pdf && pdf.length > 0 && pdf.subarray(-1024).includes('%%EOF')) return pdf;
+    if (Date.now() >= limite) return pdf;
+    await pausa(250);
+  }
 };
 
 export class ConversorLibreOffice extends ConversorPdf {
@@ -104,10 +142,9 @@ export class ConversorLibreOffice extends ConversorPdf {
         entrada,
       ];
       await this.convertirConLibreOffice(argumentos);
-      const pdf = await readFile(join(dir, 'entrada.pdf')).catch(() => {
-        throw new ConversionNoDisponible('LibreOffice no generó el PDF.');
-      });
-      if (!pdf.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new ConversionNoDisponible('El resultado de la conversión no es un PDF.');
+      const pdf = await leerCuandoExista(join(dir, 'entrada.pdf'), Math.min(this.limiteMs, ESPERA_PDF_MS));
+      if (!pdf) throw new ConversionNoDisponible('LibreOffice no generó el PDF.', 'SIN_PDF');
+      if (!pdf.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new ConversionNoDisponible('El resultado de la conversión no es un PDF.', 'SIN_PDF');
       return pdf;
     } catch (error) {
       this.logger.warn(`Conversión a PDF fallida: ${(error as Error).message}`);
@@ -151,12 +188,12 @@ export class ConversorLibreOffice extends ConversorPdf {
       } catch (error) {
         const proceso = error as NodeJS.ErrnoException & { killed?: boolean };
         if (proceso.code === 'ENOENT' && indice < candidatos.length - 1) continue;
-        if (proceso.code === 'ENOENT') throw new ConversionNoDisponible('LibreOffice no está instalado en el servidor.');
-        if (proceso.killed) throw new ConversionNoDisponible('La conversión tardó demasiado.');
-        throw new ConversionNoDisponible(`LibreOffice no pudo convertir el archivo: ${proceso.message}`);
+        if (proceso.code === 'ENOENT') throw new ConversionNoDisponible('LibreOffice no está instalado en el servidor.', 'NO_INSTALADO');
+        if (proceso.killed) throw new ConversionNoDisponible('La conversión tardó demasiado.', 'TIEMPO');
+        throw new ConversionNoDisponible(`LibreOffice no pudo convertir el archivo (${candidato}): ${proceso.message}`, 'FALLO');
       }
     }
-    throw new ConversionNoDisponible('LibreOffice no está instalado en el servidor.');
+    throw new ConversionNoDisponible('LibreOffice no está instalado en el servidor.', 'NO_INSTALADO');
   }
 }
 
