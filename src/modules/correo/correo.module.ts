@@ -1,6 +1,7 @@
 import { Global, Injectable, Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createTransport, type Transporter } from 'nodemailer';
+import { conLimite, type EstadoServicio, mensajeSeguro } from '../sistema/reglas';
 
 export type Mensaje = { para: string; asunto: string; texto: string; html?: string };
 
@@ -13,9 +14,12 @@ export class CorreoService {
   private readonly logger = new Logger(CorreoService.name);
   private readonly transporte: Transporter | null;
   private readonly remitente: string;
+  /** Solo para el panel técnico: si es el buzón de pruebas local o un SMTP externo (sin decir cuál). */
+  readonly tipo: string;
 
   constructor(config: ConfigService) {
     const host = config.get<string>('SMTP_HOST');
+    this.tipo = !host ? 'Sin servidor (solo consola)' : ['localhost', '127.0.0.1', 'correo'].includes(host) ? 'Buzón de pruebas local (Mailpit)' : 'Servidor SMTP externo';
     this.remitente = config.get('SMTP_FROM', 'SSM FES Acatlán <no-responder@acatlan.unam.mx>');
     this.transporte = host
       ? createTransport({
@@ -34,6 +38,18 @@ export class CorreoService {
       return;
     }
     await this.transporte.sendMail({ from: this.remitente, to: mensaje.para, subject: mensaje.asunto, text: mensaje.texto, html: mensaje.html });
+  }
+
+  /** Panel técnico (D21): se conecta e inicia sesión en el SMTP sin enviar nada. */
+  async verificar(): Promise<EstadoServicio> {
+    if (!this.transporte) return { estado: 'SIN_CONFIGURAR', detalle: 'No hay SMTP_HOST: los correos solo se escriben en la consola.' };
+    const inicio = Date.now();
+    try {
+      await conLimite(this.transporte.verify());
+      return { estado: 'OK', detalle: 'El servidor de correo acepta la conexión y las credenciales.', ms: Date.now() - inicio };
+    } catch (error) {
+      return { estado: 'ERROR', detalle: `Servidor de correo: ${mensajeSeguro(error)}.`, ms: Date.now() - inicio };
+    }
   }
 }
 

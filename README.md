@@ -34,6 +34,18 @@ Cada licenciatura tiene su ciclo con su organismo y una vigencia de hasta 5 año
 
 La Administración puede corregir un ciclo aunque ya tenga plan, o darlo de baja (baja lógica, se puede reactivar); las dos acciones piden de nuevo su contraseña (D17). En una base existente aplica `db/migraciones/2026-11-29_baja_ciclos.sql`.
 
+## Estado del sistema y respaldos (D21)
+
+Administración → **Estado del sistema** revisa la base de datos, el correo, la carpeta de evidencias, LibreOffice, los correos fallidos, los recordatorios y el último respaldo, sin mostrar contraseñas ni rutas. En una base existente aplica `db/migraciones/2026-11-30_marcas_sistema.sql`.
+
+Respaldo de la base del `.env` (con el contenedor `db` arriba):
+
+```bash
+npm run respaldo
+```
+
+Deja `respaldos/<base>-AAAAMMDD-HHMM.sql` (fuera de Git) y registra la fecha para el panel. Para restaurarlo: `podman compose exec -T db sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"' < respaldos/<archivo>.sql`. Copia esa carpeta a otro equipo o a Drive: un respaldo en el mismo disco no protege si el disco falla.
+
 ## Carpetas en Google Drive (D18)
 
 Con `CARPETAS_PROVEEDOR=drive` las carpetas de los ciclos y las evidencias se guardan en el Google Drive de una cuenta, dentro de `DRIVE_CARPETA_RAIZ`. Una sola vez por cuenta:

@@ -10,13 +10,28 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { type EstadoServicio, LIMITE_REVISION_MS, mensajeSeguro } from '../sistema/reglas';
 
 export class ConversionNoDisponible extends Error {}
 
 export abstract class ConversorPdf {
   /** Recibe el archivo original y su extensión (.docx, .xlsx, .pptx) y devuelve el PDF. */
   abstract convertir(contenido: Buffer, extension: '.docx' | '.xlsx' | '.pptx'): Promise<Buffer>;
+
+  /** Panel técnico (D21). Los conversores de prueba no necesitan implementarlo. */
+  async verificar(): Promise<EstadoServicio & { version: string | null }> {
+    return { estado: 'SIN_CONFIGURAR', detalle: 'Este conversor no informa su estado.', version: null };
+  }
 }
+
+/** Primera línea de `soffice --version` (p. ej. "LibreOffice 7.6.4.1 …"). */
+const versionLibreOffice = (binario: string, limiteMs: number) =>
+  new Promise<string>((resolver, rechazar) => {
+    execFile(binario, ['--version'], { timeout: limiteMs, windowsHide: true }, (error, salida) => {
+      if (error) return rechazar(error);
+      resolver(String(salida).split(/\r?\n/)[0]?.trim() ?? '');
+    });
+  });
 
 export const LIMITE_CONVERSION_MS = 120_000;
 
@@ -100,6 +115,31 @@ export class ConversorLibreOffice extends ConversorPdf {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  }
+
+  /** Panel técnico (D21): busca LibreOffice igual que al convertir y pide su versión, sin convertir nada. */
+  async verificar(): Promise<EstadoServicio & { version: string | null }> {
+    const inicio = Date.now();
+    let ultimo: unknown = null;
+    for (const candidato of binariosLibreOffice(this.binario)) {
+      try {
+        // La versión solo dice "LibreOffice x.y.z": se quita lo que venga después (hash de compilación).
+        const version = (await versionLibreOffice(candidato, LIMITE_REVISION_MS)).split(' ').slice(0, 2).join(' ') || null;
+        return { estado: 'OK', detalle: 'LibreOffice está instalado: .docx, .xlsx y .pptx se convierten a PDF.', version, ms: Date.now() - inicio };
+      } catch (error) {
+        ultimo = error;
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') break;
+      }
+    }
+    const noInstalado = (ultimo as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+    return {
+      estado: 'ADVERTENCIA',
+      detalle: noInstalado
+        ? 'LibreOffice no está instalado: solo se aceptan evidencias en PDF o como enlace.'
+        : `LibreOffice no respondió: ${mensajeSeguro(ultimo)}. Las evidencias de Office no se podrán convertir.`,
+      version: null,
+      ms: Date.now() - inicio,
+    };
   }
 
   private async convertirConLibreOffice(argumentos: string[]): Promise<void> {

@@ -261,6 +261,23 @@ Plan completo y lista de decisiones en el proyecto del equipo (`bloque-informe-p
 - **Área:** es texto libre en el plan; el filtro compara sin mayúsculas ni acentos y deja fuera los eventos sin área
   (entregas y fechas del ciclo).
 
+## D21 · Panel técnico del sistema · 30/11/2026
+- **`GET /sistema/estado`**, solo Administración. Revisa en paralelo, con 10 s máximo cada una y sin efectos
+  secundarios: base de datos (`SELECT VERSION()` y tiempo), correo (`verify()` de nodemailer: conecta e inicia sesión
+  sin enviar), correos `FALLIDA` (7 días y los últimos 10), carpeta de evidencias (existe y se puede escribir, sin
+  crear nada; en Drive por API renueva el acceso y busca la carpeta raíz), LibreOffice (`--version`), última ejecución
+  de recordatorios, último respaldo y versión.
+- **Nada sensible:** la respuesta se arma campo por campo; los errores pasan por `mensajeSeguro` (solo por su código,
+  nunca el texto original, que suele traer servidor, puerto, usuario o ruta); destinatarios enmascarados; ni rutas ni
+  servidores. Una prueba e2e revisa que no aparezcan los secretos del entorno de CI.
+- **Marcas:** tabla `marca_sistema` (migración `2026-11-30_marcas_sistema.sql`). Los recordatorios guardan su última
+  ejecución (o que falló); `npm run respaldo` guarda fecha, base y tamaño. Sin la tabla todo sigue funcionando y el panel
+  dice que no hay registro.
+- **Respaldo:** `npm run respaldo` corre `mariadb-dump` dentro del contenedor `db` (la contraseña de root no sale del
+  contenedor) y guarda `respaldos/<base>-AAAAMMDD-HHMM.sql`, fuera de Git. Advertencia en el panel si el último tiene
+  más de 7 días o no existe.
+- **Semáforo del panel:** el peor estado manda (error → rojo; advertencia o sin configurar → amarillo).
+
 ## Bases de datos existentes
 Cada cambio de esquema tiene su script en `db/migraciones/`. En desarrollo es más fácil recrear la base:
 `podman compose down`, `podman volume rm ssm-backend_ssm-db`, `podman compose up -d db correo` y `npm run seed`.

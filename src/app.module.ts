@@ -14,6 +14,7 @@ import { CorreoModule } from './modules/correo/correo.module';
 import { InformesModule } from './modules/informes/informes.module';
 import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
 import { PlanesModule } from './modules/planes/planes.module';
+import { SistemaModule } from './modules/sistema/sistema.module';
 import { RecordatoriosModule } from './modules/recordatorios/recordatorios.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { HistoricoModule } from './modules/historico/historico.module';
@@ -75,6 +76,7 @@ import { UsuariosModule } from './modules/usuarios/usuarios.module';
     HistoricoModule, // HU-16
     DashboardModule, // Dashboards con datos reales
     CalendarioModule, // Mejora 5 · calendario (D20)
+    SistemaModule, // Mejora 10 · panel técnico (D21)
     UsuariosModule, // HU-02
   ],
   providers: [

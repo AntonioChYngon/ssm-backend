@@ -6,9 +6,11 @@
 import { Logger, Provider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createReadStream } from 'node:fs';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, mkdir, stat, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import type { Readable } from 'node:stream';
+import { conLimite, type EstadoServicio, mensajeSeguro } from '../sistema/reglas';
 
 export type CarpetaCiclo = {
   /** Ruta lógica, igual en cualquier proveedor: /Evidencias/Actuaría/2024-2029 */
@@ -34,6 +36,10 @@ export abstract class ProveedorCarpetas {
   abstract guardar(segmentos: string[], nombre: string, contenido: Buffer): Promise<ArchivoGuardado>;
   /** Abre un archivo guardado con guardar(). Lanza ArchivoNoEncontrado si ya no existe. */
   abstract abrir(ubicacion: string): Promise<{ contenido: Readable; tamano: number }>;
+  /** Panel técnico (D21): ¿se puede guardar ahora? Sin crear ni escribir nada y sin mostrar rutas. */
+  async verificar(): Promise<EstadoServicio> {
+    return { estado: 'SIN_CONFIGURAR', detalle: 'Este proveedor no informa su estado.' };
+  }
 }
 
 export class CarpetasLocales extends ProveedorCarpetas {
@@ -66,6 +72,22 @@ export class CarpetasLocales extends ProveedorCarpetas {
     const info = await stat(ruta).catch(() => null);
     if (!info?.isFile()) throw new ArchivoNoEncontrado(`No existe el archivo ${ubicacion}.`);
     return { contenido: createReadStream(ruta), tamano: info.size };
+  }
+
+  async verificar(): Promise<EstadoServicio> {
+    const inicio = Date.now();
+    try {
+      const info = await conLimite(stat(this.base));
+      if (!info.isDirectory()) return { estado: 'ERROR', detalle: 'CARPETAS_DIR no es una carpeta.' };
+      await conLimite(access(this.base, constants.W_OK));
+      return { estado: 'OK', detalle: 'La carpeta de evidencias existe y se puede escribir en ella.', ms: Date.now() - inicio };
+    } catch (error) {
+      // ENOENT con Drive para escritorio casi siempre es la unidad sin montar (la app cerrada o sin sesión).
+      const detalle = (error as NodeJS.ErrnoException).code === 'ENOENT'
+        ? 'La carpeta de CARPETAS_DIR no existe. Si está en Google Drive para escritorio, revisa que la app esté abierta y con sesión.'
+        : `Carpeta de evidencias: ${mensajeSeguro(error)}.`;
+      return { estado: 'ERROR', detalle, ms: Date.now() - inicio };
+    }
   }
 
   /** Ruta absoluta dentro de CARPETAS_DIR; rechaza cualquier intento de salir de ella. */
