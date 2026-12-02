@@ -7,8 +7,9 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { DataSource } from 'typeorm';
 import { guardarMarca } from '../common/marcas';
-import { baseDelRespaldo, carpetaApartada, esNombreBaseValido, esquemaParaBase, nombreRespaldo, respaldosDeBase } from './base-reglas';
+import { ajusteDominios, baseDelRespaldo, carpetaApartada, esNombreBaseValido, esquemaParaBase, nombreRespaldo, respaldosDeBase } from './base-reglas';
 import { contenedorDb, enContenedor, MARIADB_ROOT } from './contenedor';
+import { leerDominios } from '../modules/auth/dominio';
 
 /** Raíz del repositorio (aquí están db/ y package.json), sin importar desde dónde se llame. */
 const RAIZ = resolve(__dirname, '..', '..');
@@ -164,7 +165,8 @@ export type OpcionesReinicio = { apartarEvidencias: boolean; cuentasJson?: strin
  */
 export const reiniciarBase = async (opciones: OpcionesReinicio, avisar: (texto: string) => void) => {
   const base = baseConfigurada();
-  const esquema = esquemaParaBase(await readFile(join(RAIZ, 'db', 'ssm_mariadb.sql'), 'utf8'), base);
+  const dominios = ajusteDominios(leerDominios(process.env.DOMINIOS_PERMITIDOS));
+  const esquema = esquemaParaBase(await readFile(join(RAIZ, 'db', 'ssm_mariadb.sql'), 'utf8'), base) + (dominios ?? '');
   const contenedor = await contenedorDb();
 
   const previo = await respaldoPrevio(contenedor);
@@ -172,6 +174,7 @@ export const reiniciarBase = async (opciones: OpcionesReinicio, avisar: (texto: 
 
   await enContenedor(contenedor, MARIADB_ROOT, [], { entrada: borrarYCargar(base, esquema) });
   avisar(`✔ Base ${base} creada de nuevo con el esquema actual (db/ssm_mariadb.sql).`);
+  if (dominios) avisar(`✔ Correos aceptados por la base: ${leerDominios(process.env.DOMINIOS_PERMITIDOS).join(', ')} (DOMINIOS_PERMITIDOS).`);
 
   let apartada: string | null = null;
   const evidencias = opciones.apartarEvidencias ? await carpetaEvidenciasConArchivos() : null;

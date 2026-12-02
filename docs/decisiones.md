@@ -290,6 +290,9 @@ Plan completo y lista de decisiones en el proyecto del equipo (`bloque-informe-p
   `CREATE DATABASE` y el `USE` iniciales; si el archivo cambia de forma, se niega) + `seed` con las variables `SEED_*`
   + en bases de pruebas, las cuentas del JSON (`CUENTAS_PRUEBAS_JSON` o la ruta que se escriba). Los permisos de
   `ssm_app` sobreviven al `DROP DATABASE` porque son por nombre de base.
+- **Dominios de correo:** si `DOMINIOS_PERMITIDOS` no es el par de la FES (p. ej. la base de pruebas acepta gmail.com
+  para las cuentas del equipo), tras el esquema se rehace el CHECK `ck_usuario_correo_institucional` con esos dominios;
+  si no, el seed falla al crear esas cuentas. Cada dominio se valida antes de ponerlo en el SQL.
 - **Evidencias:** con `CARPETAS_PROVEEDOR=local`, al reiniciar la carpeta `CARPETAS_DIR` se aparta (se renombra a
   `<carpeta>-antes-<sello>`, el mismo sello del respaldo automático), nunca se borra. Las copias de la base no incluyen
   archivos de evidencias. En Drive por API no se toca nada.

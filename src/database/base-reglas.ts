@@ -58,3 +58,27 @@ export const confirmacionValida = (escrito: string, base: string) => escrito.tri
 
 /** Nombre de la carpeta donde se apartan las evidencias al reiniciar: junto a la original, con el mismo sello del respaldo. */
 export const carpetaApartada = (carpeta: string, fecha: Date) => `${carpeta.replace(/[\\/]+$/, '')}-antes-${selloRespaldo(fecha)}`;
+
+const DOMINIOS_DEL_ESQUEMA = ['acatlan.unam.mx', 'pcpuma.acatlan.unam.mx'];
+
+/**
+ * El CHECK ck_usuario_correo_institucional de db/ssm_mariadb.sql solo acepta los dominios de la FES. Una base de pruebas
+ * que permite otros (DOMINIOS_PERMITIDOS, p. ej. gmail.com para el equipo) necesita el CHECK con esos mismos dominios,
+ * o el seed no puede crear sus cuentas. Devuelve el SQL que lo ajusta, o null si el .env usa los dominios del esquema.
+ */
+export const ajusteDominios = (dominios: string[]): string | null => {
+  const unicos = [...new Set(dominios.map((d) => d.trim().toLowerCase()).filter(Boolean))];
+  if (unicos.length === 0) return null;
+  const invalido = unicos.find((d) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d));
+  if (invalido) throw new Error(`DOMINIOS_PERMITIDOS trae un dominio no válido: "${invalido}".`);
+  const iguales = unicos.length === DOMINIOS_DEL_ESQUEMA.length && unicos.every((d) => DOMINIOS_DEL_ESQUEMA.includes(d));
+  if (iguales) return null;
+  const alternativas = unicos.map((d) => d.replace(/\./g, '[.]')).join('|');
+  return [
+    '',
+    '-- Ajuste de la herramienta de base (D22): CHECK con los dominios de DOMINIOS_PERMITIDOS.',
+    'ALTER TABLE usuario DROP CONSTRAINT ck_usuario_correo_institucional;',
+    `ALTER TABLE usuario ADD CONSTRAINT ck_usuario_correo_institucional CHECK (correo REGEXP '(?i)^[a-z0-9._%+-]+@(${alternativas})$');`,
+    '',
+  ].join('\n');
+};

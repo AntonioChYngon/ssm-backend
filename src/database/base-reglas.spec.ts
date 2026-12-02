@@ -1,4 +1,5 @@
 import {
+  ajusteDominios,
   baseDelRespaldo,
   carpetaApartada,
   confirmacionValida,
@@ -75,5 +76,23 @@ describe('Herramienta de base de datos (D22)', () => {
   it('aparta las evidencias junto a la carpeta original con el sello del respaldo', () => {
     expect(carpetaApartada('G:/My Drive/SSM-pruebas/', fecha)).toBe('G:/My Drive/SSM-pruebas-antes-20261201-090507');
     expect(carpetaApartada('C:\\SSM\\storage', fecha)).toBe('C:\\SSM\\storage-antes-20261201-090507');
+  });
+
+  describe('CHECK de dominios de correo', () => {
+    it('no cambia nada con los dominios de la FES, en cualquier orden', () => {
+      expect(ajusteDominios(['pcpuma.acatlan.unam.mx', 'ACATLAN.unam.mx'])).toBeNull();
+      expect(ajusteDominios([])).toBeNull();
+    });
+
+    it('ajusta el CHECK cuando la base de pruebas acepta otros dominios', () => {
+      const sql = ajusteDominios(['acatlan.unam.mx', 'pcpuma.acatlan.unam.mx', 'gmail.com']) ?? '';
+      expect(sql).toContain('DROP CONSTRAINT ck_usuario_correo_institucional;');
+      expect(sql).toContain("@(acatlan[.]unam[.]mx|pcpuma[.]acatlan[.]unam[.]mx|gmail[.]com)$'");
+    });
+
+    it('rechaza dominios que podrían romper el SQL', () => {
+      expect(() => ajusteDominios(["gmail.com')--"])).toThrow(/no válido/);
+      expect(() => ajusteDominios(['localhost'])).toThrow(/no válido/);
+    });
   });
 });
