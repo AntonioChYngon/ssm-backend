@@ -274,10 +274,33 @@ Plan completo y lista de decisiones en el proyecto del equipo (`bloque-informe-p
   ejecución (o que falló); `npm run respaldo` guarda fecha, base y tamaño. Sin la tabla todo sigue funcionando y el panel
   dice que no hay registro.
 - **Respaldo:** `npm run respaldo` corre `mariadb-dump` dentro del contenedor `db` (la contraseña de root no sale del
-  contenedor) y guarda `respaldos/<base>-AAAAMMDD-HHMM.sql`, fuera de Git. Advertencia en el panel si el último tiene
+  contenedor) y guarda `respaldos/<base>-AAAAMMDD-HHMMSS.sql`, fuera de Git (desde D22, con segundos). Advertencia en el panel si el último tiene
   más de 7 días o no existe.
 - **Semáforo del panel:** el peor estado manda (error → rojo; advertencia o sin configurar → amarillo).
 
+## D22 · Copias de seguridad y estado inicial de la base · 01/12/2026
+- **`npm run base`** (o doble clic en `base-datos.cmd`): menú con 1) crear copia de seguridad, 2) cargar una copia y
+  3) regresar la base a su estado inicial. También por comando: `npm run base -- respaldar`, `restaurar [archivo]` y
+  `reiniciar [--cuentas="ruta.json"] [--sin-apartar]`. `npm run respaldo` sigue igual y usa el mismo código.
+- **Siempre sobre `DB_NAME`** del `.env`. Una copia solo se carga en la base de la que salió (se lee su encabezado
+  `-- Current Database`): nunca se mezcla `ssm` con `ssm_pruebas`.
+- **Borrar exige confirmar** escribiendo el nombre exacto de la base (o `--confirmar=<base>`), y antes se guarda una
+  copia automática del estado actual. Si el backend responde en `PORT`, se avisa que hay que detenerlo.
+- **Estado inicial:** `DROP DATABASE` + `db/ssm_mariadb.sql` adaptado al nombre de la base (solo cambian el
+  `CREATE DATABASE` y el `USE` iniciales; si el archivo cambia de forma, se niega) + `seed` con las variables `SEED_*`
+  + en bases de pruebas, las cuentas del JSON (`CUENTAS_PRUEBAS_JSON` o la ruta que se escriba). Los permisos de
+  `ssm_app` sobreviven al `DROP DATABASE` porque son por nombre de base.
+- **Dominios de correo:** si `DOMINIOS_PERMITIDOS` no es el par de la FES (p. ej. la base de pruebas acepta gmail.com
+  para las cuentas del equipo), tras el esquema se rehace el CHECK `ck_usuario_correo_institucional` con esos dominios;
+  si no, el seed falla al crear esas cuentas. Cada dominio se valida antes de ponerlo en el SQL.
+- **Evidencias:** con `CARPETAS_PROVEEDOR=local`, al reiniciar la carpeta `CARPETAS_DIR` se aparta (se renombra a
+  `<carpeta>-antes-<sello>`, el mismo sello del respaldo automático), nunca se borra. Las copias de la base no incluyen
+  archivos de evidencias. En Drive por API no se toca nada.
+- **Contenedor:** se usa `podman exec -i <contenedor>` (no `podman compose exec -T`, que en podman-compose no conecta la
+  entrada estándar). El contenedor se encuentra por la etiqueta `com.docker.compose.service=db`; `DB_CONTENEDOR` lo fija
+  si hay varios. La contraseña de root se lee dentro del contenedor. Respaldos: `<base>-AAAAMMDD-HHMMSS.sql`.
+
 ## Bases de datos existentes
 Cada cambio de esquema tiene su script en `db/migraciones/`. En desarrollo es más fácil recrear la base:
-`podman compose down`, `podman volume rm ssm-backend_ssm-db`, `podman compose up -d db correo` y `npm run seed`.
+`npm run base -- reiniciar` (D22). La forma anterior sigue sirviendo para la base `ssm`: `podman compose down`,
+`podman volume rm ssm-backend_ssm-db`, `podman compose up -d db correo` y `npm run seed`.

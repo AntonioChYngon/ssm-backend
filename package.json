@@ -13,6 +13,7 @@
     "drive:autorizar": "ts-node src/database/drive-autorizar.ts",
     "drive:sincronizar": "ts-node src/database/drive-sincronizar.ts",
     "respaldo": "ts-node src/database/respaldo.ts",
+    "base": "ts-node src/database/base.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "jest",
     "test:e2e": "jest --config test/jest-e2e.json --runInBand"
