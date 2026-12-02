@@ -62,7 +62,8 @@ npm run start:dev                     # API en http://localhost:3001/api · Swag
 ```
 
 - **Correos:** todo lo que envía el backend aparece en http://localhost:8025 (Mailpit). No sale nada a internet.
-- **Empezar de cero:** `podman compose down -v`, luego `podman compose up -d db correo` y `npm run seed`.
+- **Copias de seguridad y empezar de cero:** `npm run base` (o doble clic en `base-datos.cmd`) abre un menú para crear una copia, cargar una copia o regresar la base a su estado inicial. Pide escribir el nombre de la base antes de borrar y siempre guarda una copia previa en `respaldos/`.
+- **Empezar de cero a mano:** `podman compose down -v`, luego `podman compose up -d db correo` y `npm run seed`.
 - **Ver la base:** DBeaver a `localhost:3306`, usuario `ssm_app` con tu `DB_PASSWORD`. Para confirmar que estás en el contenedor, `SELECT @@hostname;` debe mostrar un código (no el nombre de tu computadora).
 
 ### Si usas Windows
