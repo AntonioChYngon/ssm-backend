@@ -1,4 +1,5 @@
-// HU-07 · Subida de evidencias (Plan A): revisa tipo, peso y firma, convierte .docx/.xlsx/.pptx a PDF y guarda el PDF
+// HU-07 · Subida de evidencias (Plan A): revisa tipo, peso y firma, convierte .docx/.xlsx/.pptx (LibreOffice) y
+// .jpg/.jpeg (imagen-pdf.ts, sin programas externos) a PDF y guarda el PDF
 // en /Evidencias/[Licenciatura]/[Ciclo]/Informe-[semestre]/Rec-[NN]/ con un nombre generado por el sistema.
 // Si la conversión o la carpeta fallan responde 503 y la interfaz ofrece reintentar o agregar un enlace (Plan B).
 import { Injectable, Logger, PayloadTooLargeException, ServiceUnavailableException, UnsupportedMediaTypeException } from '@nestjs/common';
@@ -11,6 +12,7 @@ import { CapturaInformesService } from './captura.service';
 import { ConsultaInformesService } from './consulta.service';
 import type { InformeDetalle } from './contrato';
 import { ConversionNoDisponible, ConversorPdf, TEXTO_MOTIVO } from './conversor';
+import { ImagenNoValida, jpegAPdf } from './imagen-pdf';
 import { ArchivoNoPermitido, type ExtensionEvidencia, MB_EVIDENCIA_POR_DEFECTO, rutaCarpetaEvidencias, validarArchivoEvidencia } from './reglas';
 
 export type ArchivoSubido = { originalname: string; size: number; buffer: Buffer };
@@ -67,8 +69,11 @@ export class EvidenciasInformesService {
 
     let pdf: Buffer;
     try {
-      pdf = extension === '.pdf' ? archivo.buffer : await this.conversor.convertir(archivo.buffer, extension);
+      if (extension === '.pdf') pdf = archivo.buffer;
+      else if (extension === '.jpg' || extension === '.jpeg') pdf = jpegAPdf(archivo.buffer);
+      else pdf = await this.conversor.convertir(archivo.buffer, extension);
     } catch (error) {
+      if (error instanceof ImagenNoValida) throw new UnsupportedMediaTypeException(error.message);
       if (error instanceof ConversionNoDisponible) {
         // El motivo es un texto fijo (TEXTO_MOTIVO): el detalle técnico queda solo en la consola del backend.
         throw new ServiceUnavailableException(

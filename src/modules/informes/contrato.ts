@@ -1,7 +1,7 @@
 // Contrato del Informe de Seguimiento. Debe coincidir con ssm-frontend/src/lib/types.ts.
 // Si cambias un campo aquí, cámbialo allá en el mismo PR y avisa en el canal del equipo.
 import { Type } from 'class-transformer';
-import { IsArray, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { EstadoVersion } from '../../common/enums';
 import { PATRON_LICENCIATURAS } from '../../common/licenciaturas';
 import type { Semaforo } from '../../common/semaforo';
@@ -20,6 +20,12 @@ export type InformeResumen = {
   ciclo: string;
   /** Semestre: "2027-1". */
   periodo: string;
+  /** D26: 1 = informe del semestre; 2, 3… = informes de seguimiento de las recomendaciones pendientes. */
+  numero: number;
+  /** "2027-1" o "2027-1 · Seguimiento 2". */
+  titulo: string;
+  /** D26: true en los informes de seguimiento (solo traen las recomendaciones que estaban pendientes). */
+  soloPendientes: boolean;
   fechaInicio: string;
   fechaFin: string;
   fechaCorte: string;
@@ -49,7 +55,16 @@ export type EvidenciaInforme = {
   cargadaEn: string;
 };
 
-export type MetaInforme = { descripcion: string; fechaCompromiso: string | null; porcentajeEsperado: number | null };
+export type MetaInforme = {
+  id: string;
+  descripcion: string;
+  fechaCompromiso: string | null;
+  porcentajeEsperado: number | null;
+  /** D25: % de avance de la meta capturado en este informe (null = sin capturar). */
+  porcentaje: number | null;
+  /** D25: cuánto pesa la meta en el avance total (los pesos de una recomendación suman 100). */
+  peso: number;
+};
 
 export type AvanceDetalle = {
   recomendacionId: string;
@@ -61,8 +76,10 @@ export type AvanceDetalle = {
   metas: MetaInforme[];
   /** Mayor % esperado de las metas que vencen hasta el corte (null si ninguna). */
   esperadoAlCorte: number | null;
-  /** null = aún no se captura. */
+  /** null = aún no se captura. Con metas lo calcula el sistema a partir del % de cada meta (D25). */
   porcentaje: number | null;
+  /** D25: true si la recomendación tiene metas: el total no se escribe, se calcula. */
+  calculadoPorMetas: boolean;
   observaciones: string | null;
   /** true cuando está al 100 %: necesita al menos una evidencia para enviar. */
   evidenciaObligatoria: boolean;
@@ -94,10 +111,12 @@ export type MiInforme = {
   periodo: PeriodoActual | null;
   /** Sin plan aprobado no se puede iniciar el informe. */
   planAprobado: boolean;
-  /** Informe del semestre en curso (null si aún no se inicia). */
+  /** Informe más reciente del semestre en curso: el del semestre o su último de seguimiento (null si aún no se inicia). */
   informe: InformeDetalle | null;
-  /** Informes de semestres anteriores del mismo ciclo, del más reciente al más antiguo. */
+  /** Los demás informes del ciclo (incluidos los anteriores del mismo semestre), del más reciente al más antiguo. */
   anteriores: InformeResumen[];
+  /** D26: si la coordinación puede iniciar ya un informe de seguimiento de sus recomendaciones pendientes. */
+  seguimiento: { disponible: boolean; pendientes: number; motivo: string | null };
 };
 
 // ---------- DTO ----------
@@ -114,12 +133,27 @@ export class FiltrosInformesDto {
   @IsOptional() @IsString() @MaxLength(20) periodo?: string;
 }
 
-/** HU-07 · Guardar el avance de una recomendación. */
+/** D25 · % de avance de una meta. */
+export class AvanceMetaDto {
+  @Matches(ID) metaId: string;
+  @IsInt({ message: 'El avance de cada meta debe ser un número entero de 0 a 100.' })
+  @Min(0, { message: 'El avance de cada meta debe ser un número entero de 0 a 100.' })
+  @Max(100, { message: 'El avance de cada meta debe ser un número entero de 0 a 100.' })
+  porcentaje: number;
+}
+
+/**
+ * HU-07 · Guardar el avance de una recomendación. D25: si la recomendación tiene metas se manda el % de cada una
+ * (`metas`) y el total lo calcula el sistema; `porcentaje` solo se usa en recomendaciones sin metas.
+ */
 export class AvanceDto {
+  @IsOptional()
   @IsInt({ message: 'El avance debe ser un número entero de 0 a 100.' })
   @Min(0, { message: 'El avance debe ser un número entero de 0 a 100.' })
   @Max(100, { message: 'El avance debe ser un número entero de 0 a 100.' })
-  porcentaje: number;
+  porcentaje?: number;
+
+  @IsOptional() @IsArray() @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => AvanceMetaDto) metas?: AvanceMetaDto[];
 
   @IsOptional() @IsString() @MaxLength(4000) observaciones?: string;
 }

@@ -268,6 +268,23 @@ describe('Acceso (HU-01) y endpoints base de HU-02, HU-04 y HU-15', () => {
           descripcion: 'Recomendación de prueba e2e',
           areaResponsable: 'Área inventada fuera del catálogo',
         }).expect(400);
+        // D24: varias áreas; una fuera del catálogo invalida la captura y se nombra en el mensaje.
+        const mezcla = await api().put(`/api/recomendaciones/${recomendacionId}`).set('Authorization', `Bearer ${captura}`).send({
+          categoriaId: catalogos.categorias[2].id,
+          indicador: 'Indicador de prueba e2e',
+          descripcion: 'Recomendación de prueba e2e',
+          areasResponsables: [catalogos.areas[0].nombre, 'Área inventada fuera del catálogo'],
+        }).expect(400);
+        expect(mezcla.body.message).toContain('Área inventada fuera del catálogo');
+        const varias = await api().put(`/api/recomendaciones/${recomendacionId}`).set('Authorization', `Bearer ${captura}`).send({
+          categoriaId: catalogos.categorias[2].id,
+          indicador: 'Indicador de prueba e2e',
+          descripcion: 'Recomendación de prueba e2e',
+          areasResponsables: [catalogos.areas[1].nombre, catalogos.areas[0].nombre, catalogos.areas[1].nombre],
+        }).expect(200);
+        const conVarias = varias.body.recomendacionesDetalle.find((x: { id: string }) => x.id === recomendacionId);
+        expect(conVarias.areasResponsables).toEqual([catalogos.areas[1].nombre, catalogos.areas[0].nombre]);
+        expect(conVarias.areaResponsable).toBe(`${catalogos.areas[1].nombre}; ${catalogos.areas[0].nombre}`);
         const r = await api().put(`/api/recomendaciones/${recomendacionId}`).set('Authorization', `Bearer ${captura}`).send({
           categoriaId: catalogos.categorias[2].id,
           indicador: 'Indicador de prueba e2e',

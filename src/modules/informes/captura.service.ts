@@ -5,13 +5,14 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, QueryFailedError, Repository } from 'typeorm';
 import { UsuarioToken } from '../../common/auth';
+import { ultimosAvancesDetalle } from '../../common/avances';
 import { EstadoVersion } from '../../common/enums';
-import { AvanceRecomendacion, CicloAcreditacion, Evidencia, Informe, VersionInforme, VersionPlan } from '../../database/plan.entities';
+import { AvanceRecomendacion, CicloAcreditacion, Evidencia, Informe, Meta, VersionInforme, VersionPlan } from '../../database/plan.entities';
 import { AuditoriaService } from '../auditoria/auditoria.module';
 import { hoyEnMexico, validarId, verificarCicloAbierto } from '../planes/reglas';
 import { ConsultaInformesService } from './consulta.service';
 import type { AvanceDto, EnlaceDto, InformeDetalle } from './contrato';
-import { periodoDelInforme, validarEnvioInforme, validarPorcentaje, validarUrlEvidencia, verificarTransicionInforme } from './reglas';
+import { avanceTotalPorMetas, periodoDelInforme, porcentajesDeMetas, tituloInforme, validarEnvioInforme, validarPorcentaje, validarUrlEvidencia, verificarTransicionInforme } from './reglas';
 import { esConflictoDeBloqueo, MENSAJE_INFORME_CAMBIO, RevisionInformesService } from './revision.service';
 
 /** Contexto de una edición: la versión (con informe y ciclo) y el número de la recomendación en el informe. */
@@ -44,7 +45,8 @@ export class CapturaInformesService {
     const plan = await this.planes.findOne({ where: { cicloId, estado: EstadoVersion.APROBADO }, order: { numeroVersion: 'DESC' } });
     if (!plan) throw new ConflictException('Tu plan de mejora aún no está aprobado. El informe se inicia cuando la Administración lo valide.');
 
-    const existente = await this.informes.findOneBy({ cicloId, fechaInicio: periodo.inicio });
+    // Si el semestre ya tiene informe (o informes de seguimiento, D26), se devuelve el más reciente.
+    const existente = await this.consulta.informeActual(cicloId, periodo.inicio);
     if (existente) return this.detalleDeInforme(usuario, existente.id);
     let versionId: string;
     try {
@@ -59,7 +61,7 @@ export class CapturaInformesService {
       });
     } catch (error) {
       // Dos personas lo iniciaron al mismo tiempo: gana la primera y la otra recibe el mismo informe.
-      const otro = esDuplicado(error) ? await this.informes.findOneBy({ cicloId, fechaInicio: periodo.inicio }) : null;
+      const otro = esDuplicado(error) ? await this.consulta.informeActual(cicloId, periodo.inicio) : null;
       if (otro) return this.detalleDeInforme(usuario, otro.id);
       throw error;
     }
@@ -67,30 +69,109 @@ export class CapturaInformesService {
     return this.consulta.obtener(usuario, versionId);
   }
 
-  /** Guarda el % (entero de 0 a 100) y las observaciones de una recomendación. */
+  /**
+   * D26 · "Iniciar informe de seguimiento": con el último informe del semestre ya validado, crea otro en el mismo
+   * semestre solo con las recomendaciones que no llegan a 100 %. Copia su último % (y el de cada meta) para que la
+   * coordinación solo actualice lo que avanzó. No necesita que la Administración reabra nada.
+   */
+  async iniciarSeguimiento(usuario: UsuarioToken, cicloId: string): Promise<InformeDetalle> {
+    validarId(cicloId, 'el ciclo');
+    const ciclo = await this.ciclos.findOneBy({ id: cicloId });
+    if (!ciclo || ciclo.licenciaturaId !== usuario.licenciaturaId) throw new NotFoundException('Ciclo de acreditación no encontrado.');
+    const hoy = hoyEnMexico();
+    verificarCicloAbierto(ciclo, hoy);
+    const periodo = periodoDelInforme(hoy, ciclo.vigenciaInicio, ciclo.vigenciaFin);
+    if (!periodo) throw new ConflictException('Hoy está fuera de la vigencia del ciclo; no hay semestre que reportar.');
+    const actual = await this.consulta.informeActual(cicloId, periodo.inicio);
+    const ultimo = actual
+      ? await this.dataSource.getRepository(VersionInforme).findOne({ where: { informeId: actual.id }, order: { numeroVersion: 'DESC' }, relations: { informe: true } })
+      : null;
+    const { plan, pendientes, motivo } = await this.consulta.estadoSeguimiento(cicloId, true, ultimo);
+    if (motivo || !plan || !actual) throw new ConflictException(motivo ?? 'Primero inicia y envía el informe del semestre.');
+
+    const origen = await ultimosAvancesDetalle(this.dataSource, pendientes);
+    let versionId: string;
+    try {
+      versionId = await this.dataSource.transaction(async (tx) => {
+        const informe = await tx.save(
+          tx.create(Informe, { cicloId, nombrePeriodo: actual.nombrePeriodo, fechaInicio: actual.fechaInicio, fechaFin: actual.fechaFin, fechaCorte: actual.fechaCorte, numero: actual.numero + 1 }),
+        );
+        await tx.query(`INSERT INTO informe_alcance (informe_id, recomendacion_id) VALUES ${pendientes.map(() => '(?, ?)').join(', ')}`, pendientes.flatMap((r) => [informe.id, r]));
+        const version = await tx.save(
+          tx.create(VersionInforme, { informeId: informe.id, versionPlanId: plan.id, numeroVersion: 1, estado: EstadoVersion.BORRADOR, creadoPor: usuario.sub, enviadoEn: null, aprobadoEn: null }),
+        );
+        // Punto de partida: el último % de cada pendiente y el de sus metas. Las evidencias y observaciones no se copian.
+        for (const rec of pendientes) {
+          const previo = origen.get(rec);
+          if (!previo) continue;
+          const nuevo = await tx.insert(AvanceRecomendacion, { versionInformeId: version.id, recomendacionId: rec, porcentaje: previo.porcentaje, observaciones: null, actualizadoPor: usuario.sub });
+          await tx.query(
+            `INSERT INTO avance_meta (avance_id, meta_id, porcentaje)
+             SELECT ?, am.meta_id, am.porcentaje FROM avance_meta am JOIN meta m ON m.meta_id = am.meta_id
+             WHERE am.avance_id = ? AND m.recomendacion_id = ?`,
+            [String(nuevo.identifiers[0].id), previo.avanceId, rec],
+          );
+        }
+        return version.id;
+      });
+    } catch (error) {
+      // Dos personas lo iniciaron al mismo tiempo: gana la primera y la otra recibe el mismo informe.
+      const otro = esDuplicado(error) ? await this.consulta.informeActual(cicloId, periodo.inicio) : null;
+      if (otro) return this.detalleDeInforme(usuario, otro.id);
+      throw error;
+    }
+    await this.auditoria.registrar(usuario, {
+      entidad: 'version_informe',
+      entidadId: versionId,
+      campo: 'estado',
+      anterior: null,
+      nuevo: `${EstadoVersion.BORRADOR} (seguimiento ${actual.numero + 1}: ${pendientes.length} pendiente(s))`,
+    });
+    return this.consulta.obtener(usuario, versionId);
+  }
+
+  /**
+   * Guarda el avance y las observaciones de una recomendación. D25: con metas se captura el % de cada una y el total
+   * lo calcula el sistema (ponderado por lo que aporta cada meta); sin metas se escribe el total (entero de 0 a 100).
+   */
   async guardarAvance(usuario: UsuarioToken, id: string, recomendacionId: string, dto: AvanceDto): Promise<InformeDetalle> {
     const ctx = await this.contexto(usuario, id, recomendacionId);
-    const porcentaje = validarPorcentaje(dto.porcentaje);
+    const metas = await this.dataSource.getRepository(Meta).find({ where: { recomendacionId }, order: { orden: 'ASC' } });
+    const porMeta = metas.length ? porcentajesDeMetas(metas, dto.metas, ctx.numero) : [];
+    const porcentaje = metas.length ? avanceTotalPorMetas(metas, porMeta) : validarPorcentaje(dto.porcentaje);
     const observaciones = dto.observaciones?.trim() || null;
-    const anterior = await this.editarConBloqueo(ctx.version, async (tx) => {
+    const { anterior, metasAntes } = await this.editarConBloqueo(ctx.version, async (tx) => {
       const actual = await tx.findOneBy(AvanceRecomendacion, { versionInformeId: ctx.version.id, recomendacionId });
+      let avanceId: string;
+      let antes: Array<{ meta_id: string | number; porcentaje: string | number }> = [];
       if (actual) {
+        avanceId = actual.id;
+        antes = await tx.query('SELECT meta_id, porcentaje FROM avance_meta WHERE avance_id = ?', [actual.id]);
         // actualizado_en no es editable desde la entidad (update: false): se actualiza con la hora de la base.
         await tx.query(
           'UPDATE avance_recomendacion SET porcentaje = ?, observaciones = ?, actualizado_por = ?, actualizado_en = CURRENT_TIMESTAMP WHERE avance_id = ?',
           [porcentaje, observaciones, usuario.sub, actual.id],
         );
       } else {
-        await tx.insert(AvanceRecomendacion, { versionInformeId: ctx.version.id, recomendacionId, porcentaje, observaciones, actualizadoPor: usuario.sub });
+        const nuevo = await tx.insert(AvanceRecomendacion, { versionInformeId: ctx.version.id, recomendacionId, porcentaje, observaciones, actualizadoPor: usuario.sub });
+        avanceId = String(nuevo.identifiers[0].id);
       }
-      return actual;
+      await tx.query('DELETE FROM avance_meta WHERE avance_id = ?', [avanceId]);
+      if (metas.length) {
+        await tx.query(`INSERT INTO avance_meta (avance_id, meta_id, porcentaje) VALUES ${metas.map(() => '(?, ?, ?)').join(', ')}`,
+          metas.flatMap((m, i) => [avanceId, m.id, porMeta[i]]));
+      }
+      const previos = new Map(antes.map((f) => [String(f.meta_id), Number(f.porcentaje)]));
+      return { anterior: actual, metasAntes: metas.map((m) => previos.get(m.id) ?? null) };
     });
+    const textoMetas = (valores: Array<number | null>) =>
+      metas.length && valores.some((v) => v !== null) ? valores.map((v, i) => `Meta ${i + 1}: ${v === null ? '—' : `${v} %`}`).join('; ') : null;
     await this.auditoria.registrarCambios(usuario, {
       entidad: 'avance_recomendacion',
       entidadId: recomendacionId,
-      antes: { porcentaje: anterior?.porcentaje ?? null, observaciones: anterior?.observaciones ?? null },
-      despues: { porcentaje, observaciones },
-      sufijo: `Informe ${ctx.version.informe.nombrePeriodo}`,
+      antes: { porcentaje: anterior?.porcentaje ?? null, 'avance por meta': textoMetas(metasAntes), observaciones: anterior?.observaciones ?? null },
+      despues: { porcentaje, 'avance por meta': textoMetas(porMeta), observaciones },
+      sufijo: `Informe ${tituloInforme(ctx.version.informe.nombrePeriodo, ctx.version.informe.numero)}`,
     });
     return this.consulta.obtener(usuario, id);
   }
@@ -144,7 +225,7 @@ export class CapturaInformesService {
     verificarTransicionInforme(version.estado, 'editar');
     verificarCicloAbierto(version.informe.ciclo, hoyEnMexico());
     validarId(recomendacionId, 'la recomendación');
-    const numero = await this.numeroDeRecomendacion(version.versionPlanId, recomendacionId);
+    const numero = await this.numeroDeRecomendacion(version.versionPlanId, recomendacionId, version.informeId);
     return { version, recomendacionId, numero };
   }
 
@@ -173,7 +254,7 @@ export class CapturaInformesService {
     await this.auditoria.registrar(usuario, {
       entidad: 'avance_recomendacion',
       entidadId: ctx.recomendacionId,
-      campo: `evidencia ${accion} · Informe ${ctx.version.informe.nombrePeriodo}`,
+      campo: `evidencia ${accion} · Informe ${tituloInforme(ctx.version.informe.nombrePeriodo, ctx.version.informe.numero)}`,
       anterior: accion === 'quitada' ? descripcion.slice(0, 500) : null,
       nuevo: accion === 'agregada' ? descripcion.slice(0, 500) : null,
     });
@@ -182,7 +263,7 @@ export class CapturaInformesService {
   // ----- Privados -----
 
   /** Número de la recomendación en el informe (orden del plan aprobado). 404 si no es de ese plan. */
-  private async numeroDeRecomendacion(versionPlanId: string, recomendacionId: string) {
+  private async numeroDeRecomendacion(versionPlanId: string, recomendacionId: string, informeId?: string) {
     const filas: Array<{ id: string | number }> = await this.dataSource.query(
       `SELECT r.recomendacion_id AS id FROM recomendacion r JOIN indicador i ON i.indicador_id = r.indicador_id
        WHERE i.version_plan_id = ? ORDER BY i.orden, r.orden`,
@@ -190,6 +271,9 @@ export class CapturaInformesService {
     );
     const indice = filas.findIndex((f) => String(f.id) === recomendacionId);
     if (indice < 0) throw new NotFoundException('La recomendación no pertenece al plan de este informe.');
+    // D26: un informe de seguimiento solo admite las recomendaciones que estaban pendientes.
+    const alcance = informeId ? await this.consulta.alcanceDe(informeId) : null;
+    if (alcance && !alcance.has(recomendacionId)) throw new NotFoundException('La recomendación no forma parte de este informe de seguimiento.');
     return indice + 1;
   }
 

@@ -72,6 +72,83 @@ export const validarPorcentaje = (valor: unknown): number => {
   return valor;
 };
 
+// ---------- Informes de seguimiento (D26) ----------
+
+/** "2027-1" para el informe del semestre; "2027-1 · Seguimiento 2" para los de seguimiento. */
+export const tituloInforme = (periodo: string, numero: number) => (numero > 1 ? `${periodo} · Seguimiento ${numero}` : periodo);
+
+/** Recomendaciones pendientes: las que aún no llegan a 100 % en su último informe (o nunca se capturaron). */
+export const recomendacionesPendientes = (recomendacionIds: readonly string[], ultimos: ReadonlyMap<string, number>) =>
+  recomendacionIds.filter((id) => (ultimos.get(id) ?? 0) < 100);
+
+/**
+ * ¿Puede la coordinación iniciar un informe de seguimiento ahora? null = sí; si no, el motivo para mostrarlo.
+ * Solo hace falta que el último informe del semestre esté validado: no se pide permiso a la Administración.
+ */
+export const motivoSinSeguimiento = (p: {
+  cicloAbierto: boolean;
+  ultimo: { titulo: string; estado: EstadoVersion } | null;
+  pendientes: number;
+}): string | null => {
+  if (!p.cicloAbierto) return 'El ciclo de acreditación ha finalizado.';
+  if (!p.ultimo) return 'Primero inicia y envía el informe del semestre.';
+  if (p.ultimo.estado === EstadoVersion.BORRADOR || p.ultimo.estado === EstadoVersion.DEVUELTO) {
+    return `Termina y envía primero el informe ${p.ultimo.titulo}.`;
+  }
+  if (p.ultimo.estado === EstadoVersion.EN_REVISION) {
+    return `Podrás iniciar un informe de seguimiento cuando la Administración valide el informe ${p.ultimo.titulo}.`;
+  }
+  if (p.pendientes === 0) return 'Todas las recomendaciones están al 100 %: no hace falta otro informe.';
+  return null;
+};
+
+// ---------- % de avance por meta (D25) ----------
+
+/**
+ * Peso de cada meta en el avance total, en el orden de la recomendación. Las metas tienen % esperado ACUMULADO
+ * (Meta 1 = 30 %, Meta 2 = 70 %): cada una pesa lo que aporta (30 y 40) y la última llega hasta 100 (30 y 70 si son
+ * dos). Si alguna no tiene % esperado o no van en aumento, todas pesan igual.
+ */
+export const pesosDeMetas = (metas: ReadonlyArray<{ porcentajeEsperado: number | null }>): number[] => {
+  if (metas.length === 0) return [];
+  const esperados = metas.map((m) => m.porcentajeEsperado);
+  const crecientes = esperados.every((e, i) => e !== null && e > 0 && e < 100 && (i === 0 || e > (esperados[i - 1] as number)));
+  if (!crecientes) return metas.map(() => 100 / metas.length);
+  return esperados.map((e, i) => (i === esperados.length - 1 ? 100 : (e as number)) - (i === 0 ? 0 : (esperados[i - 1] as number)));
+};
+
+/**
+ * Avance total de la recomendación a partir del % de cada meta, ponderado con pesosDeMetas. Se redondea hacia abajo:
+ * solo da 100 cuando todas las metas están al 100 %.
+ */
+export const avanceTotalPorMetas = (metas: ReadonlyArray<{ porcentajeEsperado: number | null }>, porcentajes: ReadonlyArray<number>): number => {
+  if (metas.length === 0 || porcentajes.length !== metas.length) throw new Error('Se necesita un % por cada meta.');
+  const pesos = pesosDeMetas(metas);
+  const total = pesos.reduce((suma, peso, i) => suma + peso * porcentajes[i], 0) / pesos.reduce((a, b) => a + b, 0);
+  return Math.min(100, Math.floor(total + 1e-9));
+};
+
+/**
+ * Revisa que lleguen todas las metas de la recomendación, una vez cada una y con un entero de 0 a 100.
+ * Devuelve los % en el orden de las metas.
+ */
+export const porcentajesDeMetas = (
+  metas: ReadonlyArray<{ id: string }>,
+  capturadas: ReadonlyArray<{ metaId: string; porcentaje: unknown }> | undefined,
+  numero: number,
+): number[] => {
+  const mensaje = `Captura el % de avance de cada meta de la recomendación ${numero} (entero de 0 a 100).`;
+  if (!capturadas || capturadas.length !== metas.length) throw new BadRequestException(mensaje);
+  const porMeta = new Map(capturadas.map((c) => [String(c.metaId), c.porcentaje]));
+  if (porMeta.size !== metas.length) throw new BadRequestException(mensaje);
+  return metas.map((m) => {
+    if (!porMeta.has(m.id)) throw new BadRequestException(mensaje);
+    const valor = porMeta.get(m.id);
+    if (typeof valor !== 'number' || !Number.isInteger(valor) || valor < 0 || valor > 100) throw new BadRequestException(mensaje);
+    return valor;
+  });
+};
+
 /** Con 100 % la recomendación necesita al menos una evidencia para enviar el informe. */
 export const evidenciaObligatoria = (porcentaje: number | null) => porcentaje === 100;
 
@@ -146,7 +223,8 @@ export const bloqueoInforme = (estado: EstadoVersion, cicloAbierto: boolean): Bl
 
 // ---------- Evidencias (HU-07) ----------
 
-export const EXTENSIONES_EVIDENCIA = ['.pdf', '.docx', '.xlsx', '.pptx'] as const;
+export const EXTENSIONES_EVIDENCIA = ['.pdf', '.docx', '.xlsx', '.pptx', '.jpg', '.jpeg'] as const;
+export const MENSAJE_TIPO_EVIDENCIA = 'Solo se aceptan archivos .pdf, .docx, .xlsx, .pptx, .jpg o .jpeg.';
 export type ExtensionEvidencia = (typeof EXTENSIONES_EVIDENCIA)[number];
 export const MB_EVIDENCIA_POR_DEFECTO = 15;
 
@@ -162,6 +240,7 @@ export class ArchivoNoPermitido extends Error {
 
 const FIRMA_PDF = Buffer.from('%PDF-');
 const FIRMA_ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04]); // .docx/.xlsx/.pptx son ZIP
+const FIRMA_JPEG = Buffer.from([0xff, 0xd8, 0xff]);
 
 /**
  * Revisa extensión, peso y firma del contenido (no basta el nombre ni el tipo que manda el navegador).
@@ -171,11 +250,11 @@ export const validarArchivoEvidencia = (archivo: { nombre: string; tamano: numbe
   const punto = archivo.nombre.lastIndexOf('.');
   const extension = (punto >= 0 ? archivo.nombre.slice(punto) : '').toLowerCase();
   if (!(EXTENSIONES_EVIDENCIA as readonly string[]).includes(extension)) {
-    throw new ArchivoNoPermitido('TIPO', 'Solo se aceptan archivos .pdf, .docx, .xlsx o .pptx.');
+    throw new ArchivoNoPermitido('TIPO', MENSAJE_TIPO_EVIDENCIA);
   }
   if (archivo.tamano <= 0) throw new ArchivoNoPermitido('TIPO', 'El archivo está vacío.');
   if (archivo.tamano > maxMb * 1024 * 1024) throw new ArchivoNoPermitido('PESO', `El archivo pesa más de ${maxMb} MB.`);
-  const firma = extension === '.pdf' ? FIRMA_PDF : FIRMA_ZIP;
+  const firma = extension === '.pdf' ? FIRMA_PDF : extension === '.jpg' || extension === '.jpeg' ? FIRMA_JPEG : FIRMA_ZIP;
   if (!archivo.inicio.subarray(0, firma.length).equals(firma)) {
     throw new ArchivoNoPermitido('TIPO', `El contenido del archivo no corresponde a un ${extension}.`);
   }

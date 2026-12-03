@@ -6,6 +6,8 @@ import { bytesMaximosEvidencia, EvidenciasInformesService, limiteTransporteEvide
 const PDF = Buffer.from('%PDF-1.7\nprueba');
 const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
 const usuario = { sub: '7', rol: 'CAPTURA' } as UsuarioToken;
+/** JPEG mínimo (SOI, SOF0 de 2×2 a color, EOI): basta para la conversión, que no decodifica la imagen. */
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x02, 0x00, 0x02, 0x03, 0x01, 0x11, 0x00, 0xff, 0xd9]);
 
 const crear = (convertir: () => Promise<Buffer> = async () => PDF) => {
   const version = { id: '10', informe: { nombrePeriodo: '2027-1', ciclo: { nombre: '2024-2029', licenciatura: { nombre: 'Economía' } } } };
@@ -57,6 +59,17 @@ describe('HU-07 · subida de evidencias', () => {
     await servicio.subir(usuario, '10', '55', { originalname: 'lista.xlsx', size: ZIP.length, buffer: ZIP });
     expect(conversor.convertir).toHaveBeenCalledWith(ZIP, '.xlsx');
     expect(insert.mock.calls[0][1].tamanoBytes).toBe(String(PDF.length));
+  });
+
+  it('convierte fotos .jpg/.jpeg a PDF sin LibreOffice', async () => {
+    const { servicio, conversor, insert } = crear();
+    await servicio.subir(usuario, '10', '55', { originalname: 'foto.JPG', size: JPEG.length, buffer: JPEG });
+    expect(conversor.convertir).not.toHaveBeenCalled();
+    expect(insert.mock.calls[0][1]).toMatchObject({ nombreOriginal: 'foto.JPG', tipoMime: 'application/pdf' });
+    expect(Number(insert.mock.calls[0][1].tamanoBytes)).toBeGreaterThan(JPEG.length);
+    // Firma de JPEG pero sin imagen dentro: 415, no 500.
+    const rota = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    await expect(servicio.subir(usuario, '10', '55', { originalname: 'rota.jpg', size: rota.length, buffer: rota })).rejects.toBeInstanceOf(UnsupportedMediaTypeException);
   });
 
   it('responde 415 por tipo, 413 por peso y 503 si la conversión falla', async () => {
