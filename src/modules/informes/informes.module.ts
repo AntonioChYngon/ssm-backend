@@ -90,13 +90,20 @@ export class InformesController {
     return this.captura.iniciar(usuario, cicloId);
   }
 
+  /** D26 · "Iniciar informe de seguimiento": otro informe del semestre solo con las recomendaciones pendientes. */
+  @Post('ciclos/:cicloId/informes/seguimiento')
+  @Roles(...CAPTURA)
+  iniciarSeguimiento(@UsuarioActual() usuario: UsuarioToken, @Param('cicloId') cicloId: string) {
+    return this.captura.iniciarSeguimiento(usuario, cicloId);
+  }
+
   @Put('informes/:id/avances/:recomendacionId')
   @Roles(...CAPTURA)
   guardarAvance(@UsuarioActual() usuario: UsuarioToken, @Param('id') id: string, @Param('recomendacionId') recomendacionId: string, @Body() dto: AvanceDto) {
     return this.captura.guardarAvance(usuario, id, recomendacionId, dto);
   }
 
-  /** Plan A: archivo (.pdf, .docx, .xlsx, .pptx) en el campo "archivo". Multer lo deja en memoria; nunca toca el disco sin validar. */
+  /** Plan A: archivo (.pdf, .docx, .xlsx, .pptx, .jpg, .jpeg) en el campo "archivo". Multer lo deja en memoria; nunca toca el disco sin validar. */
   @Post('informes/:id/avances/:recomendacionId/evidencias')
   @Roles(...CAPTURA)
   @ApiConsumes('multipart/form-data')

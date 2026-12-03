@@ -32,6 +32,9 @@ const informe = (cambios: Partial<InformeDetalle> = {}) =>
     estado: EstadoVersion.APROBADO,
     enviadoEn: '2026-07-20T10:00:00.000Z',
     aprobadoEn: '2026-07-25T10:00:00.000Z',
+    numero: 1,
+    titulo: '2026-2',
+    soloPendientes: false,
     recomendaciones: 1,
     conAvance: 1,
     evidencias: 2,
@@ -50,9 +53,10 @@ const informe = (cambios: Partial<InformeDetalle> = {}) =>
         indicador: 'Formación docente',
         recomendacion: 'Fortalecer la actualización docente',
         fechaCumplimiento: '2028-06-30',
-        metas: [{ descripcion: 'Capacitar al 80%', fechaCompromiso: '2026-06-30', porcentajeEsperado: 50 }],
+        metas: [{ id: '1', descripcion: 'Capacitar al 80%', fechaCompromiso: '2026-06-30', porcentajeEsperado: 50, porcentaje: null, peso: 100 }],
         esperadoAlCorte: 50,
         porcentaje: 60,
+        calculadoPorMetas: true,
         observaciones: 'Se impartieron 3 cursos',
         evidenciaObligatoria: false,
         observacionRevision: null,
@@ -88,6 +92,21 @@ describe('HU-09 · reporte del Informe de Seguimiento', () => {
   it('marca como preliminar un informe no validado y avisa si hay evidencias que piden sesión', () => {
     expect(reporteInforme(informe(), 'http://localhost:3000').aviso).toBe(NOTA_EVIDENCIAS_LOCALES);
     expect(reporteInforme(informe({ estado: EstadoVersion.EN_REVISION, aprobadoEn: null }), 'http://localhost:3000').aviso).toContain(AVISO_PRELIMINAR);
+  });
+
+  it('D25: junto a cada meta pone su avance en este informe', () => {
+    const base = informe();
+    const avance = base.avances[0]!;
+    const conMetas = informe({
+      avances: [{
+        ...avance,
+        metas: [
+          { id: '1', descripcion: 'Capacitar al 80%', fechaCompromiso: '2026-06-30', porcentajeEsperado: 30, porcentaje: 100, peso: 30 },
+          { id: '2', descripcion: 'Evaluar 2 cursos', fechaCompromiso: null, porcentajeEsperado: null, porcentaje: null, peso: 70 },
+        ],
+      }],
+    });
+    expect(reporteInforme(conMetas, 'http://localhost:3000').filas[0]![3]).toBe('1. Capacitar al 80% · 30/06/2026 · 30% → avance 100%\n2. Evaluar 2 cursos');
   });
 
   it('arma una fila por recomendación con % esperado, % de avance y evidencias como enlaces', () => {
@@ -129,5 +148,6 @@ describe('HU-09 · reporte del Informe de Seguimiento', () => {
 
   it('nombra el archivo con la licenciatura y el semestre, sin acentos', () => {
     expect(nombreArchivoInforme({ licenciatura: 'Actuaría', periodo: '2026-2' })).toBe('informe-de-seguimiento-actuaria-2026-2');
+    expect(nombreArchivoInforme({ licenciatura: 'Actuaría', periodo: '2026-2', numero: 2 })).toBe('informe-de-seguimiento-actuaria-2026-2-seguimiento-2');
   });
 });

@@ -121,7 +121,7 @@ export class AuditoriaService {
         JOIN ciclo_acreditacion c ON c.ciclo_id = vp.ciclo_id JOIN licenciatura l ON l.licenciatura_id = c.licenciatura_id WHERE r.recomendacion_id IN (?)`),
       consultar(ids('version_plan'), `SELECT vp.version_plan_id AS id, CONCAT(l.nombre, ' · Plan de mejora ', c.nombre) AS texto
         FROM version_plan vp JOIN ciclo_acreditacion c ON c.ciclo_id = vp.ciclo_id JOIN licenciatura l ON l.licenciatura_id = c.licenciatura_id WHERE vp.version_plan_id IN (?)`),
-      consultar(ids('version_informe'), `SELECT vi.version_informe_id AS id, CONCAT(l.nombre, ' · Informe de seguimiento ', inf.nombre_periodo) AS texto
+      consultar(ids('version_informe'), `SELECT vi.version_informe_id AS id, CONCAT(l.nombre, ' · Informe de seguimiento ', inf.nombre_periodo, IF(inf.numero > 1, CONCAT(' · Seguimiento ', inf.numero), '')) AS texto
         FROM version_informe vi JOIN informe inf ON inf.informe_id = vi.informe_id JOIN ciclo_acreditacion c ON c.ciclo_id = inf.ciclo_id
         JOIN licenciatura l ON l.licenciatura_id = c.licenciatura_id WHERE vi.version_informe_id IN (?)`),
       consultar(ids('ciclo_acreditacion'), `SELECT c.ciclo_id AS id, CONCAT(l.nombre, ' · Ciclo ', c.nombre) AS texto

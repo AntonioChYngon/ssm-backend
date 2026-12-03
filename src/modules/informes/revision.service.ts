@@ -9,7 +9,7 @@ import { AuditoriaService } from '../auditoria/auditoria.module';
 import { NotificacionesService } from '../notificaciones/notificaciones.module';
 import { ConsultaInformesService } from './consulta.service';
 import type { DevolverInformeDto, InformeDetalle, ObservacionInformeDto, ReabrirInformeDto, ValidarInformeDto } from './contrato';
-import { mensajeObservacionesInforme, verificarTransicionInforme } from './reglas';
+import { mensajeObservacionesInforme, verificarTransicionInforme, tituloInforme } from './reglas';
 
 export const MENSAJE_INFORME_CAMBIO = 'El informe cambió de estado mientras tanto. Recarga la página.';
 
@@ -42,7 +42,7 @@ export class RevisionInformesService {
     await this.notificaciones.notificarLicenciatura(version.informe.ciclo.licenciaturaId, {
       tipo: 'INFORME_VALIDADO',
       titulo: 'Informe de seguimiento validado',
-      mensaje: `La Administración validó tu informe de seguimiento ${version.informe.nombrePeriodo}.${comentario ? ` Comentario: ${comentario}` : ''}`,
+      mensaje: `La Administración validó tu informe de seguimiento ${tituloInforme(version.informe.nombrePeriodo, version.informe.numero)}.${comentario ? ` Comentario: ${comentario}` : ''}`,
     });
     return this.consulta.obtener(admin, id);
   }
@@ -61,7 +61,7 @@ export class RevisionInformesService {
       tipo: 'INFORME_DEVUELTO',
       titulo: 'Informe de seguimiento devuelto',
       mensaje: mensajeObservacionesInforme(
-        `La Administración devolvió tu informe de seguimiento ${version.informe.nombrePeriodo}. Motivo: ${dto.motivo.trim()}`,
+        `La Administración devolvió tu informe de seguimiento ${tituloInforme(version.informe.nombrePeriodo, version.informe.numero)}. Motivo: ${dto.motivo.trim()}`,
         observaciones,
         recomendaciones,
       ),
@@ -73,6 +73,11 @@ export class RevisionInformesService {
   async reabrir(admin: UsuarioToken, id: string, dto: ReabrirInformeDto): Promise<InformeDetalle> {
     const version = await this.consulta.versionVisible(admin, id);
     verificarTransicionInforme(version.estado, 'reabrir');
+    // D26: si ya hay un informe de seguimiento posterior en el semestre, se reabre ese (el más reciente manda).
+    const posterior = await this.consulta.informeActual(version.informe.cicloId, version.informe.fechaInicio);
+    if (posterior && posterior.numero > version.informe.numero) {
+      throw new ConflictException('Ya existe un informe de seguimiento posterior en este semestre. Si hace falta un cambio, reabre ese informe.');
+    }
     const { observaciones, recomendaciones } = await this.observacionesDelInforme(version, dto.observaciones);
     const motivo = dto.motivo.trim();
     await this.conBloqueo(version, async (tx) => {
@@ -85,7 +90,7 @@ export class RevisionInformesService {
       tipo: 'INFORME_REABIERTO',
       titulo: 'Informe de seguimiento reabierto',
       mensaje: mensajeObservacionesInforme(
-        `La Administración reabrió tu informe de seguimiento ${version.informe.nombrePeriodo}, que estaba aprobado. Motivo: ${motivo}`,
+        `La Administración reabrió tu informe de seguimiento ${tituloInforme(version.informe.nombrePeriodo, version.informe.numero)}, que estaba aprobado. Motivo: ${motivo}`,
         observaciones,
         recomendaciones,
       ),
@@ -98,7 +103,7 @@ export class RevisionInformesService {
     await this.notificaciones.notificarAdministradores({
       tipo: 'INFORME_ENVIADO',
       titulo: 'Informe de seguimiento por revisar',
-      mensaje: `${version.informe.ciclo.licenciatura.nombre} envió su informe de seguimiento ${version.informe.nombrePeriodo} a revisión.`,
+      mensaje: `${version.informe.ciclo.licenciatura.nombre} envió su informe de seguimiento ${tituloInforme(version.informe.nombrePeriodo, version.informe.numero)} a revisión.`,
     });
   }
 

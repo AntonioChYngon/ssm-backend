@@ -7,6 +7,7 @@ import { UsuarioToken } from '../../common/auth';
 import { EstadoVersion, Rol } from '../../common/enums';
 import { leerLicenciaturaIds } from '../../common/licenciaturas';
 import { semaforoDe, umbralesSemaforo } from '../../common/semaforo';
+import { ultimosAvances } from '../../common/avances';
 import {
   AvanceRecomendacion,
   CicloAcreditacion,
@@ -21,7 +22,7 @@ import {
 import { ArchivoNoEncontrado, ProveedorCarpetas } from '../planes/carpetas';
 import { cicloActivo, hoyEnMexico, MENSAJE_CICLO_FINALIZADO, validarId } from '../planes/reglas';
 import type { AvanceDetalle, EvidenciaInforme, FiltrosInformesDto, InformeDetalle, InformeResumen, MiInforme, RevisionResumen } from './contrato';
-import { bloqueoInforme, esperadoAlCorte, evidenciaObligatoria, periodoDelInforme } from './reglas';
+import { bloqueoInforme, esperadoAlCorte, evidenciaObligatoria, motivoSinSeguimiento, periodoDelInforme, pesosDeMetas, recomendacionesPendientes, tituloInforme } from './reglas';
 
 const fechaCorta = (fecha: Date | null | undefined) =>
   fecha ? new Intl.DateTimeFormat('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Mexico_City' }).format(fecha) : '—';
@@ -66,7 +67,7 @@ export class ConsultaInformesService {
     const totales = await this.totales(versiones.map((v) => v.id));
     return versiones
       .map((v) => this.resumen(v, totales.get(v.id)))
-      .sort((a, b) => a.licenciatura.localeCompare(b.licenciatura, 'es') || b.periodo.localeCompare(a.periodo));
+      .sort((a, b) => a.licenciatura.localeCompare(b.licenciatura, 'es') || b.periodo.localeCompare(a.periodo) || b.numero - a.numero);
   }
 
   async obtener(usuario: UsuarioToken, id: string): Promise<InformeDetalle> {
@@ -88,9 +89,10 @@ export class ConsultaInformesService {
     const periodo = periodoDelInforme(hoy, ciclo.vigenciaInicio, ciclo.vigenciaFin);
     const planAprobado = await this.planes.existsBy({ cicloId: ciclo.id, estado: EstadoVersion.APROBADO });
 
-    const actual = periodo ? await this.informes.findOneBy({ cicloId: ciclo.id, fechaInicio: periodo.inicio }) : null;
+    const actual = periodo ? await this.informeActual(ciclo.id, periodo.inicio) : null;
     const version = actual ? await this.ultimaVersion(actual.id) : null;
     const anteriores = (await this.listar(usuario, { cicloId: ciclo.id })).filter((r) => r.informeId !== actual?.id);
+    const seguimiento = await this.estadoSeguimiento(ciclo.id, activo, version);
 
     return {
       ciclo: {
@@ -107,7 +109,44 @@ export class ConsultaInformesService {
       planAprobado,
       informe: version ? await this.detalle(version) : null,
       anteriores,
+      seguimiento: { disponible: seguimiento.motivo === null, pendientes: seguimiento.pendientes.length, motivo: seguimiento.motivo },
     };
+  }
+
+  // ----- D26 · Informes de seguimiento -----
+
+  /** Informe más reciente de un semestre: el de seguimiento con mayor número o, si no hay, el del semestre. */
+  informeActual(cicloId: string, fechaInicio: string) {
+    return this.informes.findOne({ where: { cicloId, fechaInicio }, order: { numero: 'DESC' } });
+  }
+
+  /** Recomendaciones de un informe de seguimiento; null en el informe del semestre (las incluye todas). */
+  async alcanceDe(informeId: string): Promise<Set<string> | null> {
+    const filas: Array<{ id: string | number }> = await this.dataSource.query('SELECT recomendacion_id AS id FROM informe_alcance WHERE informe_id = ?', [informeId]);
+    return filas.length ? new Set(filas.map((f) => String(f.id))) : null;
+  }
+
+  /**
+   * Pendientes del plan aprobado más reciente del ciclo y si ya se puede iniciar un informe de seguimiento
+   * (motivo null) a partir de la última versión del informe más reciente del semestre.
+   */
+  async estadoSeguimiento(cicloId: string, cicloAbierto: boolean, ultimo: VersionInforme | null) {
+    const plan = await this.planes.findOne({ where: { cicloId, estado: EstadoVersion.APROBADO }, order: { numeroVersion: 'DESC' } });
+    const recs: Array<{ id: string | number }> = plan
+      ? await this.dataSource.query(
+          `SELECT r.recomendacion_id AS id FROM recomendacion r JOIN indicador i ON i.indicador_id = r.indicador_id
+           WHERE i.version_plan_id = ? ORDER BY i.orden, r.orden`,
+          [plan.id],
+        )
+      : [];
+    const ids = recs.map((r) => String(r.id));
+    const pendientes = recomendacionesPendientes(ids, await ultimosAvances(this.dataSource, ids));
+    const motivo = motivoSinSeguimiento({
+      cicloAbierto,
+      ultimo: ultimo ? { titulo: tituloInforme(ultimo.informe.nombrePeriodo, ultimo.informe.numero), estado: ultimo.estado } : null,
+      pendientes: pendientes.length,
+    });
+    return { plan, pendientes, motivo };
   }
 
   /** PDF de una evidencia guardada en la carpeta del ciclo (proveedor local). Revisa la licenciatura. */
@@ -147,7 +186,8 @@ export class ConsultaInformesService {
   async detalle(version: VersionInforme): Promise<InformeDetalle> {
     const { informe } = version;
     const ciclo = informe.ciclo;
-    const [indicadores, avances, revisiones, totales] = await Promise.all([
+    const alcance = await this.alcanceDe(informe.id);
+    const [indicadores, avances, revisiones, totales, avancesMeta] = await Promise.all([
       this.dataSource.getRepository(Indicador).find({
         where: { versionPlanId: version.versionPlanId },
         relations: { categoria: true, recomendaciones: { metas: true } },
@@ -164,7 +204,14 @@ export class ConsultaInformesService {
         order: { id: 'ASC' },
       }),
       this.totales([version.id]),
+      // D25: % capturado de cada meta en este informe.
+      this.dataSource.query(
+        `SELECT am.meta_id, am.porcentaje FROM avance_meta am
+         JOIN avance_recomendacion a ON a.avance_id = am.avance_id WHERE a.version_informe_id = ?`,
+        [version.id],
+      ) as Promise<Array<{ meta_id: string | number; porcentaje: string | number }>>,
     ]);
+    const avanceDeMeta = new Map(avancesMeta.map((f) => [String(f.meta_id), Number(f.porcentaje)]));
 
     const avanceDe = new Map(avances.map((a) => [a.recomendacionId, a]));
     const ultima = revisiones.at(-1) ?? null;
@@ -179,14 +226,23 @@ export class ConsultaInformesService {
     const fechaSemaforo = informe.fechaCorte < hoy ? informe.fechaCorte : hoy;
     const umbrales = umbralesSemaforo();
     let numero = 0;
+    // D26: en un informe de seguimiento solo aparecen sus recomendaciones, con el mismo número que en el plan.
     const filas: AvanceDetalle[] = indicadores.flatMap((ind) =>
-      ind.recomendaciones.map((r) => {
+      ind.recomendaciones.map((r) => ({ r, numero: ++numero })).filter(({ r }) => !alcance || alcance.has(r.id)).map(({ r, numero }) => {
         const avance = avanceDe.get(r.id) ?? null;
         const porcentaje = avance ? avance.porcentaje : null;
-        const metas = r.metas.map((m) => ({ descripcion: m.descripcion, fechaCompromiso: m.fechaCompromiso, porcentajeEsperado: m.porcentajeEsperado }));
+        const pesos = pesosDeMetas(r.metas);
+        const metas = r.metas.map((m, i) => ({
+          id: m.id,
+          descripcion: m.descripcion,
+          fechaCompromiso: m.fechaCompromiso,
+          porcentajeEsperado: m.porcentajeEsperado,
+          porcentaje: avanceDeMeta.get(m.id) ?? null,
+          peso: Math.round(pesos[i] * 100) / 100,
+        }));
         return {
           recomendacionId: r.id,
-          numero: ++numero,
+          numero,
           categoria: ind.categoria.nombre,
           indicador: ind.descripcion,
           recomendacion: r.descripcion,
@@ -194,6 +250,7 @@ export class ConsultaInformesService {
           metas,
           esperadoAlCorte: esperadoAlCorte(metas, informe.fechaCorte),
           porcentaje,
+          calculadoPorMetas: metas.length > 0,
           observaciones: avance?.observaciones ?? null,
           evidenciaObligatoria: evidenciaObligatoria(porcentaje),
           observacionRevision: observacionDe.get(r.id) ?? null,
@@ -250,8 +307,9 @@ export class ConsultaInformesService {
     if (!ids.length) return mapa;
     const filas: Array<{ id: string; recomendaciones: string | number; con_avance: string | number; evidencias: string | number }> = await this.dataSource.query(
       `SELECT vi.version_informe_id AS id,
-              (SELECT COUNT(*) FROM recomendacion r JOIN indicador ind ON ind.indicador_id = r.indicador_id
-                WHERE ind.version_plan_id = vi.version_plan_id) AS recomendaciones,
+              COALESCE(NULLIF((SELECT COUNT(*) FROM informe_alcance ia WHERE ia.informe_id = vi.informe_id), 0),
+                (SELECT COUNT(*) FROM recomendacion r JOIN indicador ind ON ind.indicador_id = r.indicador_id
+                  WHERE ind.version_plan_id = vi.version_plan_id)) AS recomendaciones,
               (SELECT COUNT(*) FROM avance_recomendacion a WHERE a.version_informe_id = vi.version_informe_id) AS con_avance,
               (SELECT COUNT(*) FROM evidencia e JOIN avance_recomendacion a ON a.avance_id = e.avance_id
                 WHERE a.version_informe_id = vi.version_informe_id) AS evidencias
@@ -275,6 +333,9 @@ export class ConsultaInformesService {
       licenciatura: informe.ciclo.licenciatura.nombre,
       ciclo: informe.ciclo.nombre,
       periodo: informe.nombrePeriodo,
+      numero: informe.numero,
+      titulo: tituloInforme(informe.nombrePeriodo, informe.numero),
+      soloPendientes: informe.numero > 1,
       fechaInicio: informe.fechaInicio,
       fechaFin: informe.fechaFin,
       fechaCorte: informe.fechaCorte,

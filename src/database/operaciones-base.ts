@@ -137,6 +137,37 @@ export const restaurarRespaldo = async (ruta: string) => {
   return { previo };
 };
 
+/** Migraciones de db/migraciones, de la más reciente a la más antigua. */
+export const listarMigraciones = async () =>
+  (await readdir(join(RAIZ, 'db', 'migraciones')).catch(() => [] as string[]))
+    .filter((archivo) => archivo.toLowerCase().endsWith('.sql'))
+    .sort()
+    .reverse()
+    .map((archivo) => join(RAIZ, 'db', 'migraciones', archivo));
+
+/**
+ * d) Aplica un script de migración a la base del .env, como root y dentro del contenedor. Antes guarda una copia.
+ * Se niega si el script cambia de base o la borra: una migración solo modifica tablas de la base en uso.
+ */
+export const validarMigracion = async (ruta: string) => {
+  if (!ruta.toLowerCase().endsWith('.sql')) throw new Error('La migración debe ser un archivo .sql.');
+  const sql = await readFile(ruta, 'utf8');
+  const sinComentarios = sql.replace(/^\s*--.*$/gm, '');
+  if (/^\s*(USE\s|CREATE\s+DATABASE|DROP\s+DATABASE)/im.test(sinComentarios)) {
+    throw new Error('Ese archivo cambia de base o la borra (USE, CREATE DATABASE o DROP DATABASE). No parece una migración.');
+  }
+  return sql;
+};
+
+export const aplicarMigracion = async (ruta: string) => {
+  const base = baseConfigurada();
+  const sql = await validarMigracion(ruta);
+  const contenedor = await contenedorDb();
+  const previo = await respaldoPrevio(contenedor);
+  await enContenedor(contenedor, `${MARIADB_ROOT} "$1"`, [base], { entrada: sql });
+  return { previo };
+};
+
 /** Corre otro script del proyecto (seed, cuentas) con el mismo Node y ts-node, mostrando su salida. */
 const correrScript = (archivo: string, args: string[] = []) =>
   new Promise<void>((resolver, rechazar) => {

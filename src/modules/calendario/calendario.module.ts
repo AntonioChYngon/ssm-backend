@@ -13,6 +13,7 @@ import { ultimosAvances } from '../../common/avances';
 import { Rol } from '../../common/enums';
 import { leerLicenciaturaIds, PATRON_LICENCIATURAS } from '../../common/licenciaturas';
 import { hoyEnMexico, validarId } from '../planes/reglas';
+import { separarAreas } from '../../common/areas';
 import {
   coincideArea,
   estadoCumplimiento,
@@ -126,7 +127,7 @@ export class CalendarioService {
          FROM informe i
          LEFT JOIN version_informe vi ON vi.informe_id = i.informe_id
            AND vi.numero_version = (SELECT MAX(x.numero_version) FROM version_informe x WHERE x.informe_id = i.informe_id)
-         WHERE i.ciclo_id IN (?)`,
+         WHERE i.ciclo_id IN (?) AND i.numero = 1`,
         [ciclos.map((c) => String(c.id))],
       ),
       tipos.has('RECORDATORIO')
@@ -239,7 +240,7 @@ export class CalendarioService {
       });
     }
 
-    const areas = [...new Set(recs.map((r) => r.area?.trim()).filter((a): a is string => Boolean(a)))].sort((a, b) => a.localeCompare(b, 'es'));
+    const areas = [...new Set(recs.flatMap((r) => separarAreas(r.area)))].sort((a, b) => a.localeCompare(b, 'es'));
     return {
       desde,
       hasta,

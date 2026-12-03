@@ -26,6 +26,17 @@ export const urlEvidencia = (evidencia: EvidenciaInforme, frontendUrl: string) =
 
 const porcentaje = (valor: number | null, vacio: string) => (valor === null ? vacio : `${valor}%`);
 
+/** Metas con su avance en este informe (D25): "1. Capacitar al 80% · 30/06/2026 · 50% → avance 100%". */
+const textoMetasInforme = (metas: InformeDetalle['avances'][number]['metas']) =>
+  metas.length
+    ? metas
+        .map((m, i) => {
+          const base = textoMetas([m]).replace(/^1\. /, `${i + 1}. `);
+          return m.porcentaje == null ? base : `${base} → avance ${m.porcentaje}%`;
+        })
+        .join('\n')
+    : '—';
+
 export const AVISO_PRELIMINAR = 'Versión preliminar: este informe aún no ha sido validado por la Unidad de Planeación.';
 export const NOTA_EVIDENCIAS_LOCALES = 'Las evidencias guardadas en el sistema se consultan iniciando sesión en el SSM.';
 
@@ -36,10 +47,11 @@ export const reporteInforme = (informe: InformeDetalle, frontendUrl: string): Re
   const aprobado = informe.aprobadoEn ? ` · Validado: ${fechaCorta(informe.aprobadoEn)}` : '';
   return {
     titulo: 'Informe de Seguimiento',
-    tituloDocumento: `Informe de Seguimiento · ${informe.licenciatura} · ${informe.periodo}`,
+    tituloDocumento: `Informe de Seguimiento · ${informe.licenciatura} · ${informe.titulo ?? informe.periodo}`,
     membrete: informe,
     detalle:
       `Semestre ${informe.periodo} (${fechaCorta(informe.fechaInicio)} al ${fechaCorta(informe.fechaFin)}) · ` +
+      (informe.soloPendientes ? `Seguimiento ${informe.numero}: solo recomendaciones pendientes · ` : '') +
       `Corte: ${fechaCorta(informe.fechaCorte)} · Estado: ${informe.estado.replaceAll('_', ' ')}${aprobado}`,
     aviso: avisos.length ? avisos.join(' ') : undefined,
     columnas: COLUMNAS_INFORME,
@@ -47,7 +59,7 @@ export const reporteInforme = (informe: InformeDetalle, frontendUrl: string): Re
       String(a.numero),
       `${a.categoria}\n${a.indicador}`,
       a.recomendacion,
-      textoMetas(a.metas),
+      textoMetasInforme(a.metas),
       porcentaje(a.esperadoAlCorte, '—'),
       porcentaje(a.porcentaje, 'Sin capturar'),
       a.observaciones?.trim() || '—',
@@ -58,8 +70,8 @@ export const reporteInforme = (informe: InformeDetalle, frontendUrl: string): Re
 };
 
 /** Nombre de archivo sin acentos ni espacios: informe-de-seguimiento-actuaria-2026-2 */
-export const nombreArchivoInforme = (informe: { licenciatura: string; periodo: string }) =>
-  `informe-de-seguimiento-${informe.licenciatura}-${informe.periodo}`
+export const nombreArchivoInforme = (informe: { licenciatura: string; periodo: string; numero?: number }) =>
+  `informe-de-seguimiento-${informe.licenciatura}-${informe.periodo}${informe.numero && informe.numero > 1 ? `-seguimiento-${informe.numero}` : ''}`
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
     .replace(/[^a-zA-Z0-9-]+/g, '-')

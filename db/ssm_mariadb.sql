@@ -189,7 +189,7 @@ CREATE TABLE recomendacion (
     recomendacion_id   BIGINT AUTO_INCREMENT PRIMARY KEY,
     indicador_id       BIGINT NOT NULL,
     descripcion        TEXT NOT NULL,
-    area_responsable   VARCHAR(250), -- Texto abierto (Plan de Mejora). recomendacion_area queda para el catálogo.
+    area_responsable   TEXT,         -- Una o varias áreas del catálogo unidas con "; " (D24). recomendacion_area queda como legado.
     fecha_cumplimiento DATE NULL,     -- Opcional en BORRADOR; obligatoria para enviar a validación.
     etiqueta_fecha     VARCHAR(80), -- Ej. "Semestre 2026-1"; la fecha real sirve para alertas.
     orden              INT NOT NULL DEFAULT 1,
@@ -280,9 +280,12 @@ CREATE TABLE informe (
     fecha_inicio    DATE NOT NULL,
     fecha_fin       DATE NOT NULL,
     fecha_corte     DATE NOT NULL,
+    -- D26: 1 = informe del semestre; 2, 3… = informes de seguimiento de las recomendaciones pendientes.
+    numero          INT NOT NULL DEFAULT 1,
     creado_en       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_informe_ciclo FOREIGN KEY (ciclo_id) REFERENCES ciclo_acreditacion(ciclo_id),
-    CONSTRAINT uq_informe_periodo UNIQUE (ciclo_id, fecha_inicio, fecha_fin),
+    CONSTRAINT uq_informe_periodo UNIQUE (ciclo_id, fecha_inicio, fecha_fin, numero),
+    CONSTRAINT ck_informe_numero CHECK (numero > 0),
     CONSTRAINT ck_informe_fechas CHECK (fecha_inicio <= fecha_corte AND fecha_corte <= fecha_fin)
 ) ENGINE=InnoDB;
 
@@ -319,6 +322,27 @@ CREATE TABLE avance_recomendacion (
     CONSTRAINT ck_avance_porcentaje CHECK (porcentaje >= 0 AND porcentaje <= 100),
     -- Entero de 0 a 100 escrito con teclado (bloque Informe, 25/11/2026).
     CONSTRAINT ck_avance_entero CHECK (porcentaje = FLOOR(porcentaje))
+) ENGINE=InnoDB;
+
+-- D26: recomendaciones que entran en un informe de seguimiento (las pendientes al crearlo).
+-- El informe del semestre (numero = 1) no tiene filas aquí: incluye todas las del plan.
+CREATE TABLE informe_alcance (
+    informe_id       BIGINT NOT NULL,
+    recomendacion_id BIGINT NOT NULL,
+    PRIMARY KEY (informe_id, recomendacion_id),
+    CONSTRAINT fk_alcance_informe FOREIGN KEY (informe_id) REFERENCES informe(informe_id) ON DELETE CASCADE,
+    CONSTRAINT fk_alcance_recomendacion FOREIGN KEY (recomendacion_id) REFERENCES recomendacion(recomendacion_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- D25: % de avance de cada meta en un informe. El total (avance_recomendacion.porcentaje) se calcula con ellos.
+CREATE TABLE avance_meta (
+    avance_id   BIGINT NOT NULL,
+    meta_id     BIGINT NOT NULL,
+    porcentaje  DECIMAL(5,2) NOT NULL,
+    PRIMARY KEY (avance_id, meta_id),
+    CONSTRAINT fk_avmeta_avance FOREIGN KEY (avance_id) REFERENCES avance_recomendacion(avance_id) ON DELETE CASCADE,
+    CONSTRAINT fk_avmeta_meta FOREIGN KEY (meta_id) REFERENCES meta(meta_id) ON DELETE CASCADE,
+    CONSTRAINT ck_avmeta_porcentaje CHECK (porcentaje >= 0 AND porcentaje <= 100 AND porcentaje = FLOOR(porcentaje))
 ) ENGINE=InnoDB;
 
 CREATE TABLE evidencia (

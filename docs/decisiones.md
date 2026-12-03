@@ -300,6 +300,53 @@ Plan completo y lista de decisiones en el proyecto del equipo (`bloque-informe-p
   entrada estándar). El contenedor se encuentra por la etiqueta `com.docker.compose.service=db`; `DB_CONTENEDOR` lo fija
   si hay varios. La contraseña de root se lee dentro del contenedor. Respaldos: `<base>-AAAAMMDD-HHMMSS.sql`.
 
+## D26 · Informes de seguimiento de recomendaciones pendientes · 03/12/2026
+- Objetivo del equipo: que la coordinación muestre su avance a lo largo del semestre hasta tener todo al 100 %, **sin
+  pedir a la Administración que reabra** el informe.
+- Cuando el informe más reciente del semestre está **validado**, el ciclo sigue abierto y hay recomendaciones por debajo
+  de 100 % (según su último informe, D13), la coordinación usa `POST /ciclos/:cicloId/informes/seguimiento` y obtiene
+  otro informe del mismo semestre (`informe.numero` = 2, 3…; título "2027-1 · Seguimiento 2") que **solo** trae esas
+  recomendaciones (`informe_alcance`), con su mismo número del plan. Empieza con el último % (y el de cada meta) de cada
+  una; evidencias y observaciones no se copian. Se envía, revisa y valida igual que cualquier informe.
+- Requisito de validación: con el anterior en borrador, devuelto o en revisión no se puede iniciar otro (409 con el
+  motivo, que también llega en `GET /informes/mio` → `seguimiento`). Así nunca hay dos informes editables a la vez.
+- `GET /informes/mio` devuelve el informe más reciente del semestre; los demás pasan a `anteriores`. "Iniciar informe
+  del semestre" también devuelve el más reciente. No se reabre un informe si ya existe uno de seguimiento posterior.
+- El "último %" (D13) ordena por corte, fin, **número de informe**, versión y avance. El calendario solo marca la entrega
+  del informe del semestre (`numero = 1`). Migración `2026-12-03_informes_seguimiento.sql` (la llave única del
+  periodo incluye `numero`).
+
+## D25 · % de avance por meta · 03/12/2026
+- Si la recomendación tiene metas, el informe pide el % de **cada meta** (entero de 0 a 100) y el total lo calcula el
+  backend; `avance_recomendacion.porcentaje` guarda ese total, así semáforo, reportes y dashboards no cambian.
+  Sin metas se sigue escribiendo el total. Tabla nueva `avance_meta` (migración `2026-12-03_avance_por_meta.sql`).
+- **Ponderado por lo que aporta cada meta** (decisión del equipo): los % esperados son acumulados, así que con
+  30 % y 70 % las metas pesan 30 y 70; con 30, 70 y 90 pesan 30, 40 y 30 (la última llega hasta 100). Si alguna no
+  tiene % esperado o no van en aumento, todas pesan igual. Se redondea hacia abajo: 100 solo con todas al 100 %.
+- API: `PUT /informes/:id/avances/:recomendacionId` con `{ metas: [{ metaId, porcentaje }], observaciones }`; con metas
+  es obligatorio mandar todas (400 si falta alguna, sobra o se repite) y `porcentaje` se ignora. El detalle trae en cada
+  meta `id`, `porcentaje` y `peso`, y `calculadoPorMetas` en la recomendación. La bitácora registra "avance por meta".
+- Los avances capturados antes conservan su total; las metas aparecen sin % hasta que se vuelvan a guardar.
+- PDF/Word del informe: cada meta muestra "→ avance N%".
+
+## D24 · Varias áreas responsables por recomendación · 03/12/2026
+- La captura elige una o varias áreas del catálogo (máximo 10). Se guardan en `recomendacion.area_responsable` unidas
+  con `"; "` (ningún nombre del catálogo lleva `;`), así exportaciones, bitácora y calendario siguen leyendo un texto.
+  La columna pasa a `TEXT` (migración `2026-12-03_varias_areas.sql`). `recomendacion_area` sigue como legado.
+- API: `areasResponsables: string[]` en la captura y en el detalle; `areaResponsable` (texto unido) se conserva y
+  todavía se acepta en la captura si no llega la lista. Cada área se valida contra el catálogo activo; el 400 nombra
+  las que no están.
+- Calendario: el filtro por área sigue buscando dentro del texto; la lista de áreas sugeridas separa cada una.
+- **Migraciones con la herramienta:** `npm run base -- migrar [archivo]` (opción 4 del menú) aplica un script de
+  `db/migraciones` como root a la base de `DB_NAME`, con copia previa. Se niega si el script trae `USE`,
+  `CREATE DATABASE` o `DROP DATABASE`. (`podman compose exec -T` no conecta la entrada estándar con podman-compose.)
+
+## D23 · Fotos .jpg como evidencia · 03/12/2026
+- Se aceptan `.jpg` y `.jpeg` (firma `FF D8 FF`). Se convierten a PDF en el backend (`informes/imagen-pdf.ts`), sin
+  LibreOffice: el JPEG se inserta tal cual (filtro DCTDecode), sin perder calidad, centrado en una hoja carta con
+  márgenes (horizontal si la foto es horizontal). Se respeta la orientación EXIF de los celulares.
+- Un archivo con firma de JPEG pero sin imagen válida responde 415. El esquema no cambia: se sigue guardando un PDF.
+
 ## Bases de datos existentes
 Cada cambio de esquema tiene su script en `db/migraciones/`. En desarrollo es más fácil recrear la base:
 `npm run base -- reiniciar` (D22). La forma anterior sigue sirviendo para la base `ssm`: `podman compose down`,

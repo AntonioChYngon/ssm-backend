@@ -22,6 +22,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { InjectRepository, TypeOrmModule } from '@nestjs/typeorm';
 import { plainToInstance, Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsDateString,
@@ -38,6 +39,7 @@ import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { Roles, UsuarioActual, UsuarioToken } from '../../common/auth';
 import { evidenciasPorRecomendacion, ultimosAvances } from '../../common/avances';
 import { leerLicenciaturaIds } from '../../common/licenciaturas';
+import { MAX_AREAS, separarAreas, unirAreas } from '../../common/areas';
 import { type Semaforo, semaforoDe, umbralesSemaforo } from '../../common/semaforo';
 import { EstadoVersion, Rol } from '../../common/enums';
 import { Licenciatura } from '../../database/entities';
@@ -119,6 +121,9 @@ export type RecomendacionPlan = {
   descripcion: string;
   acciones: string[];
   metas: MetaPlan[];
+  /** D24: áreas en el orden elegido. */
+  areasResponsables: string[];
+  /** Las mismas áreas unidas con "; " (exportaciones y pantallas anteriores). */
   areaResponsable: string | null;
   fechaCumplimiento: string | null;
   /** Observación del Administrador en la última devolución. */
@@ -183,6 +188,10 @@ export class RecomendacionDto {
   @IsOptional() @IsArray() @IsString({ each: true }) @MaxLength(4000, { each: true }) acciones?: string[];
   /** HU-04/HU-12: cada meta con su fecha compromiso y % esperado opcionales (también se configuran en Metas). */
   @IsOptional() @IsArray() @Transform(aMetasBorrador) @ValidateNested({ each: true }) metas?: MetaBorradorDto[];
+  /** D24: una o varias áreas del catálogo. */
+  @IsOptional() @IsArray() @ArrayMaxSize(MAX_AREAS, { message: `Elige como máximo ${MAX_AREAS} áreas responsables.` }) @IsString({ each: true }) @MaxLength(200, { each: true })
+  areasResponsables?: string[];
+  /** Formato anterior (una sola área). Se usa solo si no llega areasResponsables. */
   @IsOptional() @IsString() @MaxLength(250) areaResponsable?: string;
   @IsOptional() @IsDateString({ strict: true }) fechaCumplimiento?: string;
 }
@@ -322,8 +331,11 @@ export class PlanesService {
     verificarCicloAbierto(ciclo, hoyEnMexico());
     if (!(await this.categorias.existsBy({ id: dto.categoriaId, activa: true }))) throw new NotFoundException('La categoría no existe.');
     if (dto.fechaCumplimiento) validarFechaCumplimiento(dto.fechaCumplimiento, ciclo.vigenciaInicio, ciclo.vigenciaFin);
-    if (dto.areaResponsable?.trim() && !(await this.areas.existsBy({ nombre: dto.areaResponsable.trim(), activa: true }))) {
-      throw new BadRequestException('Selecciona un área responsable del catálogo.');
+    const areas = separarAreas(unirAreas(dto.areasResponsables ?? (dto.areaResponsable ? [dto.areaResponsable] : [])));
+    if (areas.length) {
+      const validas = new Set((await this.areas.findBy({ nombre: In(areas), activa: true })).map((a) => a.nombre));
+      const fuera = areas.filter((a) => !validas.has(a));
+      if (fuera.length) throw new BadRequestException(`Selecciona áreas responsables del catálogo. No están en él: ${fuera.join(', ')}.`);
     }
 
     // HU-03: foto de la recomendación antes de editarla para registrar cada campo que cambie.
@@ -342,7 +354,7 @@ export class PlanesService {
 
       const datos = {
         descripcion: dto.descripcion.trim(),
-        areaResponsable: dto.areaResponsable?.trim() || null,
+        areaResponsable: unirAreas(areas),
         fechaCumplimiento: dto.fechaCumplimiento || null,
       };
       let rec: Recomendacion;
@@ -682,7 +694,8 @@ export class PlanesService {
         descripcion: r.descripcion,
         acciones: r.acciones.map((a) => a.descripcion),
         metas: r.metas.map((m) => ({ id: m.id, descripcion: m.descripcion, fechaCompromiso: m.fechaCompromiso, porcentajeEsperado: m.porcentajeEsperado })),
-        areaResponsable: r.areaResponsable,
+        areasResponsables: separarAreas(r.areaResponsable),
+        areaResponsable: unirAreas(separarAreas(r.areaResponsable)),
         fechaCumplimiento: r.fechaCumplimiento,
         observacion: observacionDe.get(r.id) ?? null,
         semaforo: null,

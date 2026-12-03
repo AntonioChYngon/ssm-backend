@@ -1,6 +1,12 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { EstadoVersion } from '../../common/enums';
 import {
+  avanceTotalPorMetas,
+  motivoSinSeguimiento,
+  recomendacionesPendientes,
+  tituloInforme,
+  pesosDeMetas,
+  porcentajesDeMetas,
   ArchivoNoPermitido,
   bloqueoInforme,
   esperadoAlCorte,
@@ -19,6 +25,7 @@ import {
 
 const PDF = Buffer.from('%PDF-1.7\n');
 const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
 
 describe('Informe · semestres (calendario UNAM)', () => {
   it('nombra el semestre AAAA-1 de agosto del año anterior a enero', () => {
@@ -131,6 +138,8 @@ describe('Informe · evidencias', () => {
   it('acepta los cuatro tipos con su firma y devuelve la extensión', () => {
     expect(validarArchivoEvidencia({ nombre: 'Acta.PDF', tamano: 10, inicio: PDF })).toBe('.pdf');
     expect(validarArchivoEvidencia({ nombre: 'lista.xlsx', tamano: 10, inicio: ZIP })).toBe('.xlsx');
+    expect(validarArchivoEvidencia({ nombre: 'foto.JPG', tamano: 10, inicio: JPEG })).toBe('.jpg');
+    expect(validarArchivoEvidencia({ nombre: 'foto.jpeg', tamano: 10, inicio: JPEG })).toBe('.jpeg');
   });
 
   it('rechaza extensiones no permitidas, archivos disfrazados, vacíos y pesados', () => {
@@ -145,6 +154,8 @@ describe('Informe · evidencias', () => {
     expect(motivo(() => validarArchivoEvidencia({ nombre: 'virus.exe', tamano: 10, inicio: ZIP }))).toBe('TIPO');
     expect(motivo(() => validarArchivoEvidencia({ nombre: 'viejo.doc', tamano: 10, inicio: ZIP }))).toBe('TIPO');
     expect(motivo(() => validarArchivoEvidencia({ nombre: 'falso.pdf', tamano: 10, inicio: ZIP }))).toBe('TIPO');
+    expect(motivo(() => validarArchivoEvidencia({ nombre: 'falsa.jpg', tamano: 10, inicio: PDF }))).toBe('TIPO');
+    expect(motivo(() => validarArchivoEvidencia({ nombre: 'imagen.png', tamano: 10, inicio: JPEG }))).toBe('TIPO');
     expect(motivo(() => validarArchivoEvidencia({ nombre: 'vacio.pdf', tamano: 0, inicio: PDF }))).toBe('TIPO');
     expect(motivo(() => validarArchivoEvidencia({ nombre: 'grande.pdf', tamano: 15 * 1024 * 1024 + 1, inicio: PDF }))).toBe('PESO');
     expect(motivo(() => validarArchivoEvidencia({ nombre: 'justo.pdf', tamano: 15 * 1024 * 1024, inicio: PDF }))).toBe('NINGUNO');
@@ -174,5 +185,70 @@ describe('Informe · avisos', () => {
     expect(texto).toBe(
       'La Administración devolvió tu informe 2027-1. Motivo: faltan soportes.\n\nObservaciones:\n• Recomendación 1: Falta el acta firmada.\n• Recomendación 2: Agrega la lista de asistencia.',
     );
+  });
+});
+
+describe('D25 · % de avance por meta', () => {
+  const metas = (...esperados: Array<number | null>) => esperados.map((porcentajeEsperado) => ({ porcentajeEsperado }));
+
+  it('cada meta pesa lo que aporta y la última llega hasta 100', () => {
+    expect(pesosDeMetas(metas(30, 70))).toEqual([30, 70]);
+    expect(pesosDeMetas(metas(30, 70, 90))).toEqual([30, 40, 30]);
+    expect(pesosDeMetas(metas(50))).toEqual([100]);
+  });
+
+  it('pesos iguales si falta un % esperado o no van en aumento', () => {
+    expect(pesosDeMetas(metas(30, null))).toEqual([50, 50]);
+    expect(pesosDeMetas(metas(70, 30, 90))).toEqual([100 / 3, 100 / 3, 100 / 3]);
+    expect(pesosDeMetas([])).toEqual([]);
+  });
+
+  it('calcula el total ponderado y redondea hacia abajo', () => {
+    expect(avanceTotalPorMetas(metas(30, 70), [100, 0])).toBe(30);
+    expect(avanceTotalPorMetas(metas(30, 70), [100, 50])).toBe(65);
+    expect(avanceTotalPorMetas(metas(30, 70, 90), [100, 50, 0])).toBe(50);
+    expect(avanceTotalPorMetas(metas(null, null, null), [100, 100, 99])).toBe(99);
+    expect(avanceTotalPorMetas(metas(30, 70), [0, 0])).toBe(0);
+  });
+
+  it('solo da 100 cuando todas las metas están al 100 %', () => {
+    expect(avanceTotalPorMetas(metas(30, 70, 90), [100, 100, 100])).toBe(100);
+    expect(avanceTotalPorMetas(metas(1, 99), [100, 99])).toBe(99);
+    expect(avanceTotalPorMetas(metas(null, null, null), [100, 100, 100])).toBe(100);
+  });
+
+  it('exige un % entero por cada meta, sin faltantes ni repetidas', () => {
+    const ids = [{ id: '1' }, { id: '2' }];
+    expect(porcentajesDeMetas(ids, [{ metaId: '2', porcentaje: 40 }, { metaId: '1', porcentaje: 100 }], 3)).toEqual([100, 40]);
+    expect(() => porcentajesDeMetas(ids, undefined, 3)).toThrow('recomendación 3');
+    expect(() => porcentajesDeMetas(ids, [{ metaId: '1', porcentaje: 100 }], 3)).toThrow(BadRequestException);
+    expect(() => porcentajesDeMetas(ids, [{ metaId: '1', porcentaje: 10 }, { metaId: '1', porcentaje: 20 }], 3)).toThrow(BadRequestException);
+    expect(() => porcentajesDeMetas(ids, [{ metaId: '1', porcentaje: 10 }, { metaId: '9', porcentaje: 20 }], 3)).toThrow(BadRequestException);
+    for (const malo of [50.5, -1, 101, '50']) {
+      expect(() => porcentajesDeMetas(ids, [{ metaId: '1', porcentaje: malo }, { metaId: '2', porcentaje: 0 }], 3)).toThrow(BadRequestException);
+    }
+  });
+});
+
+describe('D26 · informes de seguimiento', () => {
+  it('titula los informes de seguimiento con su número', () => {
+    expect(tituloInforme('2027-1', 1)).toBe('2027-1');
+    expect(tituloInforme('2027-1', 3)).toBe('2027-1 · Seguimiento 3');
+  });
+
+  it('pendientes: menos de 100 % en su último informe o sin capturar', () => {
+    const ultimos = new Map([['1', 100], ['2', 99], ['3', 0]]);
+    expect(recomendacionesPendientes(['1', '2', '3', '4'], ultimos)).toEqual(['2', '3', '4']);
+  });
+
+  it('solo se inicia con el último informe validado, el ciclo abierto y algo pendiente', () => {
+    const ultimo = (estado: EstadoVersion) => ({ titulo: '2027-1', estado });
+    expect(motivoSinSeguimiento({ cicloAbierto: true, ultimo: ultimo(EstadoVersion.APROBADO), pendientes: 2 })).toBeNull();
+    expect(motivoSinSeguimiento({ cicloAbierto: true, ultimo: null, pendientes: 2 })).toContain('informe del semestre');
+    expect(motivoSinSeguimiento({ cicloAbierto: true, ultimo: ultimo(EstadoVersion.BORRADOR), pendientes: 2 })).toContain('Termina y envía');
+    expect(motivoSinSeguimiento({ cicloAbierto: true, ultimo: ultimo(EstadoVersion.DEVUELTO), pendientes: 2 })).toContain('Termina y envía');
+    expect(motivoSinSeguimiento({ cicloAbierto: true, ultimo: ultimo(EstadoVersion.EN_REVISION), pendientes: 2 })).toContain('valide');
+    expect(motivoSinSeguimiento({ cicloAbierto: true, ultimo: ultimo(EstadoVersion.APROBADO), pendientes: 0 })).toContain('100 %');
+    expect(motivoSinSeguimiento({ cicloAbierto: false, ultimo: ultimo(EstadoVersion.APROBADO), pendientes: 2 })).toContain('finalizado');
   });
 });

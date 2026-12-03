@@ -1,8 +1,9 @@
 // D22 · Herramienta de base de datos para el equipo.
-//   npm run base                          menú: 1) copia de seguridad  2) cargar una copia  3) estado inicial
+//   npm run base                          menú: 1) copia de seguridad  2) cargar una copia  3) estado inicial  4) migración
 //   npm run base -- respaldar
 //   npm run base -- restaurar [archivo.sql]
 //   npm run base -- reiniciar [--cuentas="C:/.../cuentas-pruebas.json"] [--sin-apartar]
+//   npm run base -- migrar [db/migraciones/archivo.sql]
 // En Windows también se puede abrir con doble clic: base-datos.cmd (en la raíz del repositorio).
 //
 // Siempre trabaja sobre la base de DB_NAME del .env. Cargar una copia y regresar al estado inicial BORRAN la base:
@@ -14,14 +15,17 @@ import { createInterface } from 'node:readline';
 import { confirmacionValida } from './base-reglas';
 import { contenedorDb } from './contenedor';
 import {
+  aplicarMigracion,
   baseConfigurada,
   carpetaEvidenciasConArchivos,
   carpetaRespaldos,
   crearRespaldo,
+  listarMigraciones,
   listarRespaldos,
   reiniciarBase,
   resolverArchivo,
   restaurarRespaldo,
+  validarMigracion,
   validarRespaldo,
 } from './operaciones-base';
 
@@ -177,7 +181,36 @@ const reiniciar = async () => {
   console.log('• Vuelve a encender el backend: npm run start:dev');
 };
 
-const ACCIONES: Record<string, (() => Promise<void>) | undefined> = { respaldar, restaurar, reiniciar };
+const migrar = async () => {
+  const base = baseConfigurada();
+  let ruta: string | null = posicionales[1] ? await resolverArchivo(posicionales[1]) : null;
+  if (!ruta) {
+    const migraciones = (await listarMigraciones()).slice(0, 15);
+    if (!migraciones.length) throw new Error('No hay migraciones en db/migraciones.');
+    console.log('');
+    console.log('Migraciones (de la más reciente a la más antigua). Aplica solo las que tu base aún no tenga:');
+    migraciones.forEach((m, i) => console.log(`  ${String(i + 1).padStart(2)}) ${m.split(/[\\/]/).pop()}`));
+    console.log('');
+    const elegido = (await preguntar('Número de la migración (Enter para cancelar): ')).trim();
+    if (!elegido) return console.log('Cancelado. No se cambió nada.');
+    ruta = migraciones[Number(elegido) - 1] ?? null;
+    if (!ruta) throw new Error(`No hay una migración con el número ${elegido}.`);
+  }
+  await validarMigracion(ruta);
+  console.log('');
+  console.log(`Se aplicará ${ruta.split(/[\\/]/).pop()} a la base ${base}. Antes se guarda una copia automática.`);
+  if (await backendEncendido()) console.log('⚠ El backend parece estar encendido. Detenlo (Ctrl + C en su ventana) antes de continuar.');
+  const confirmado = opcion('confirmar') !== undefined
+    ? confirmacionValida(opcion('confirmar') ?? '', base)
+    : confirmacionValida(await preguntar(`Para continuar escribe el nombre de la base (${base}). Para cancelar solo pulsa Enter: `), base);
+  if (!confirmado) return console.log('Cancelado. No se cambió nada.');
+  const { previo } = await aplicarMigracion(ruta);
+  if (previo) console.log(`✔ Copia del estado anterior: ${previo.ruta}`);
+  console.log(`✔ Migración aplicada a ${base}.`);
+  console.log('• Vuelve a encender el backend: npm run start:dev');
+};
+
+const ACCIONES: Record<string, (() => Promise<void>) | undefined> = { respaldar, restaurar, reiniciar, migrar };
 
 const menu = async () => {
   const contenedor = await contenedorDb();
@@ -186,9 +219,10 @@ const menu = async () => {
   console.log('  1) Crear copia de seguridad');
   console.log('  2) Cargar una copia de seguridad');
   console.log('  3) Regresar la base a su estado inicial');
+  console.log('  4) Aplicar una migración (db/migraciones)');
   console.log('  0) Salir');
   const elegida = (await preguntar('Opción: ')).trim();
-  const OPCIONES: Record<string, (() => Promise<void>) | undefined> = { '1': respaldar, '2': restaurar, '3': reiniciar };
+  const OPCIONES: Record<string, (() => Promise<void>) | undefined> = { '1': respaldar, '2': restaurar, '3': reiniciar, '4': migrar };
   const accion = OPCIONES[elegida];
   if (!accion) return console.log('Sin cambios.');
   await accion();
@@ -198,7 +232,7 @@ const main = async () => {
   const comando = posicionales[0];
   if (!comando) return menu();
   const accion = ACCIONES[comando];
-  if (!accion) throw new Error(`Comando desconocido "${comando}". Usa: respaldar, restaurar o reiniciar.`);
+  if (!accion) throw new Error(`Comando desconocido "${comando}". Usa: respaldar, restaurar, reiniciar o migrar.`);
   await accion();
 };
 

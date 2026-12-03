@@ -183,8 +183,8 @@ export class Recomendacion {
   @Column({ type: 'text' })
   descripcion: string;
 
-  /** "Área responsable": texto abierto. */
-  @Column({ name: 'area_responsable', type: 'varchar', length: 250, nullable: true })
+  /** "Área responsable": una o varias áreas del catálogo unidas con "; " (D24, common/areas.ts). */
+  @Column({ name: 'area_responsable', type: 'text', nullable: true })
   areaResponsable: string | null;
 
   /** Opcional en BORRADOR; obligatoria para enviar a validación. */
@@ -355,6 +355,10 @@ export class Informe {
 
   @Column({ name: 'fecha_corte', type: 'date' })
   fechaCorte: string;
+
+  /** D26: 1 = informe del semestre; 2, 3… = informes de seguimiento de las recomendaciones pendientes. */
+  @Column({ type: 'int', default: 1 })
+  numero: number;
 }
 
 @Entity('version_informe')
